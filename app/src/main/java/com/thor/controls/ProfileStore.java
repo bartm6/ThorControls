@@ -16,7 +16,6 @@ import java.util.Set;
  *   monitor.enabled          boolean  master switch
  *   apps.selected            set      packages the user picked in "Choose apps"
  *   hz.<profile>             int      60 or 120 (absent = manual / inherit)
- *   screen.<profile>         int      SCREEN_BOTH or SCREEN_TOP_ONLY (absent = no change)
  *   categories               set      category names
  *   category.<package>       string   category of an app
  *   games                    set      detected game profile ids
@@ -31,15 +30,10 @@ final class ProfileStore {
     static final String MONITOR_ENABLED = "monitor.enabled";
     static final String SELECTED = "apps.selected";
     private static final String HZ = "hz.";
-    private static final String SCREEN = "screen.";
     private static final String CATEGORIES = "categories";
     private static final String CATEGORY = "category.";
     private static final String GAMES = "games";
     private static final String GAME_NAME = "game.name.";
-
-    static final int SCREEN_KEEP = 0;
-    static final int SCREEN_BOTH = 1;
-    static final int SCREEN_TOP_ONLY = 2;
 
     private static final int MAX_CATEGORY_LENGTH = 32;
     private static final String DROIDDECK_STEAM = "game:com.droiddeck.launcher:steam-";
@@ -96,7 +90,7 @@ final class ProfileStore {
         p.edit().putStringSet(SELECTED, new HashSet<>(packages)).apply();
     }
 
-    // ------------------------------------------------- rate and screen
+    // ------------------------------------------------------------- rate
 
     int rate(String id) {
         int hz = p.getInt(HZ + id, 0);
@@ -107,18 +101,6 @@ final class ProfileStore {
         if (hz != 0 && hz != 60 && hz != 120) throw new IllegalArgumentException("Unsupported Hz");
         if (hz == 0) p.edit().remove(HZ + id).apply();
         else p.edit().putInt(HZ + id, hz).apply();
-    }
-
-    int screen(String id) {
-        int mode = p.getInt(SCREEN + id, SCREEN_KEEP);
-        return (mode == SCREEN_BOTH || mode == SCREEN_TOP_ONLY) ? mode : SCREEN_KEEP;
-    }
-
-    void setScreen(String id, int mode) {
-        if (mode != SCREEN_KEEP && mode != SCREEN_BOTH && mode != SCREEN_TOP_ONLY)
-            throw new IllegalArgumentException("Unsupported screen mode");
-        if (mode == SCREEN_KEEP) p.edit().remove(SCREEN + id).apply();
-        else p.edit().putInt(SCREEN + id, mode).apply();
     }
 
     /** Effective rate: game, then emulator gameplay default, then the app. Unselected apps: 0. */
@@ -133,20 +115,6 @@ final class ProfileStore {
             }
         }
         return rate(appId(pkg));
-    }
-
-    /** Effective lower-screen mode, same priority as rateFor. Unselected apps: no change. */
-    int screenFor(String pkg, String activeGameId) {
-        if (!isSelected(pkg)) return SCREEN_KEEP;
-        if (activeGameId != null) {
-            int game = screen(activeGameId);
-            if (game != SCREEN_KEEP) return game;
-            if (hasSessionProfile(pkg)) {
-                int gameplay = screen(gameplayId(pkg));
-                if (gameplay != SCREEN_KEEP) return gameplay;
-            }
-        }
-        return screen(appId(pkg));
     }
 
     // ------------------------------------------------------------ games

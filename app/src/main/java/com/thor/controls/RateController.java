@@ -27,11 +27,7 @@ import java.util.concurrent.TimeUnit;
  * and settled, because these settings apply to both panels and writing them
  * while the 60 Hz lower panel is off can leave it black. In top-only mode the
  * lower screen is switched on for the write and switched off again afterwards
- * (the proven v1.0.4 behaviour). No key presses, no overlays.
- *
- * Since v1.0.13 a profile may also ask for "both screens" or "top only". That
- * is applied once per app/game switch, on this same thread, so it can never
- * race the temporary wake used for rate writes.
+ * (the proven v1.0.4 behaviour). Nothing else: no key presses, no overlays.
  *
  * Everything runs on one background thread; public methods only post to it.
  */
@@ -76,13 +72,6 @@ final class RateController {
     // Worker thread only.
     private boolean wokeBottom;
     private long wokeAt;
-    /** Per-app lower-screen request (ProfileStore.SCREEN_*), applied once per
-     * profile switch so a manual AYN-button change is never fought. */
-    private int screenTarget = ProfileStore.SCREEN_KEEP;
-    private String screenKey;
-    private boolean screenPending;
-    /** When a profile last turned the lower screen on (lets a rate write wait for it). */
-    private long forcedBothAt;
 
     /** The second argument is unused since v1.0.12 (retries are internal). */
     RateController(Context context, Runnable unused) {
@@ -98,30 +87,10 @@ final class RateController {
 
     // ---------------------------------------------------------------- API
 
-    void onTargetChanged(int hz) { onTargetChanged(hz, ProfileStore.SCREEN_KEEP, null); }
-
-    /**
-     * @param screen    ProfileStore.SCREEN_* for the foreground profile
-     * @param profileId the active profile; the screen mode is applied once each
-     *                  time this (or its screen setting) changes, null = none
-     */
-    void onTargetChanged(int hz, int screen, String profileId) {
+    void onTargetChanged(int hz) {
         if (hz != 0 && hz != 60 && hz != 120) return;
         if (hz != target) failedTarget = -1;
         target = hz;
-        final String key = profileId == null ? null : profileId + "#" + screen;
-        final int mode = screen;
-        worker.post(() -> {
-            if (key == null) {
-                screenKey = null;
-                screenPending = false;
-                screenTarget = ProfileStore.SCREEN_KEEP;
-            } else if (!key.equals(screenKey)) {
-                screenKey = key;
-                screenTarget = mode;
-                screenPending = mode != ProfileStore.SCREEN_KEEP;
-            }
-        });
         worker.removeCallbacks(apply);
         worker.postDelayed(apply, SWITCH_DELAY_MS);
     }
@@ -146,7 +115,6 @@ final class RateController {
         worker.post(() -> {
             try {
                 target = 0;
-                screenPending = false;   // never change screens while shutting down
                 if (bothScreensReady()) apply();
                 if (wokeBottom) restoreBottom();
             } finally {
@@ -164,21 +132,10 @@ final class RateController {
 
     // ---------------------------------------------------- worker thread
 
-    /**
-     * Order matters: a profile that wants both screens turns the lower one on
-     * first (so the rate write can happen on it); a profile that wants top-only
-     * turns it off only after the rate write, which needs both screens on.
-     */
     private void apply() {
-        prepareScreen();
-        if (applyRate()) finishScreen();
-    }
-
-    /** @return true when the rate step is finished (or impossible), false while waiting. */
-    private boolean applyRate() {
-        if (!canWrite()) { done(); return true; }
+        if (!canWrite()) return;
         int hz = target;
-        if (hz == failedTarget) { done(); return true; }
+        if (hz == failedTarget) { done(); return; }
         String curMin = read(MIN);
         String curPeak = read(PEAK);
 
@@ -194,7 +151,7 @@ final class RateController {
         String wantMin;
         String wantPeak;
         if (hz == 0) {
-            if (!owned) { done(); return true; }     // nothing of ours to undo
+            if (!owned) { done(); return; }          // nothing of ours to undo
             wantMin = prefs.getString(BASE_MIN, null);
             wantPeak = prefs.getString(BASE_PEAK, null);
         } else {
@@ -203,32 +160,29 @@ final class RateController {
         if (same(curMin, wantMin) && same(curPeak, wantPeak)) {
             if (hz != 0 && owned) prefs.edit().putInt(OWNED_HZ, hz).commit();
             done();
-            return true;
+            return;
         }
 
-        if (!topScreenOn()) return false;            // screen-on event retries
+        if (!topScreenOn()) return;                  // screen-on event retries
 
         if (!bothScreensReady()) {
             int mode = displayMode();
-            long now = SystemClock.uptimeMillis();
-            boolean profileWokeIt = !wokeBottom && mode == MODE_BOTH
-                    && now - forcedBothAt < WAKE_TIMEOUT_MS;
             if (mode == MODE_TOP_ONLY && !wokeBottom) {
-                if (!wakeBottom()) { failedTarget = hz; return true; }
-            } else if (wokeBottom && now - wokeAt > WAKE_TIMEOUT_MS) {
+                if (!wakeBottom()) { failedTarget = hz; return; }
+            } else if (wokeBottom && SystemClock.uptimeMillis() - wokeAt > WAKE_TIMEOUT_MS) {
                 Log.w(TAG, "Lower screen did not come on; giving up this switch");
                 failedTarget = hz;
                 restoreBottom();
-                return true;
-            } else if (!wokeBottom && !profileWokeIt) {
+                return;
+            } else if (!wokeBottom) {
                 // Lower screen off some other way (e.g. AYN button long-press):
                 // wait until it is on again; the service retries then.
                 Log.i(TAG, "Waiting for the lower screen (mode " + mode + ")");
-                return false;
+                return;
             }
             worker.removeCallbacks(apply);
             worker.postDelayed(apply, RETRY_MS);
-            return false;
+            return;
         }
 
         // Both screens on and settled: write.
@@ -248,47 +202,6 @@ final class RateController {
                 hz == 0 ? "Restored manual rate" : "Set " + hz + " Hz",
                 ok ? "ok" : "FAILED", SystemClock.uptimeMillis() - started));
         done();
-        return true;
-    }
-
-    // ------------------------------------------- per-app lower screen
-
-    /** Profile wants both screens: switch the lower one on before any rate write. */
-    private void prepareScreen() {
-        if (!screenPending || screenTarget != ProfileStore.SCREEN_BOTH) return;
-        if (!topScreenOn()) return;                  // retried on screen-on
-        if (wokeBottom) {
-            // A temporary wake for a rate write now stays on: this app wants it.
-            wokeBottom = false;
-            worker.removeCallbacks(restoreBottom);
-            prefs.edit().remove(WOKE_AT).commit();
-        }
-        if (displayMode() == MODE_TOP_ONLY) {
-            if (ThorBridge.run("settings put system " + DUAL_SCREEN_MODE + " " + MODE_BOTH)) {
-                forcedBothAt = SystemClock.uptimeMillis();
-                postponeDisplayChanges();
-                Log.i(TAG, "Lower screen on (app profile)");
-            } else {
-                Log.w(TAG, "Could not turn the lower screen on for the app profile");
-            }
-        }
-        screenPending = false;
-    }
-
-    /** Profile wants top only: switch the lower screen off once the rate is done. */
-    private void finishScreen() {
-        if (!screenPending || screenTarget != ProfileStore.SCREEN_TOP_ONLY) return;
-        if (!topScreenOn()) return;                  // retried on screen-on
-        screenPending = false;
-        // A temporary wake is switched off by restoreBottom() shortly anyway.
-        if (wokeBottom) return;
-        if (displayMode() != MODE_BOTH) return;      // already off, or an unknown mode
-        if (ThorBridge.run("settings put system " + DUAL_SCREEN_MODE + " " + MODE_TOP_ONLY)) {
-            postponeDisplayChanges();
-            Log.i(TAG, "Lower screen off (app profile)");
-        } else {
-            Log.w(TAG, "Could not turn the lower screen off for the app profile");
-        }
     }
 
     /** After a switch: switch a lower screen we turned on back off. */

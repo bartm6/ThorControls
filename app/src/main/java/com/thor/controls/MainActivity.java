@@ -149,7 +149,7 @@ public final class MainActivity extends Activity {
             } else if (requestCode == IMPORT_SETTINGS) {
                 new AlertDialog.Builder(this)
                         .setTitle("Restore settings?")
-                        .setMessage("Replace all apps, categories, rates and screen settings "
+                        .setMessage("Replace all apps, categories and refresh rates "
                                 + "with the ones in this backup?")
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton("Restore", (dialog, which) -> {
@@ -481,12 +481,10 @@ public final class MainActivity extends Activity {
         boolean session = ProfileStore.hasSessionProfile(pkg);
         if (session) caption(card, droidDeck ? "FRONTEND / STEAM MENU" : "MENU / LIBRARY");
         rateChoices(card, pkg, app.id, "Manual");
-        screenChoices(card, pkg, app.id, "No change");
         if (session) {
             String gameplay = ProfileStore.gameplayId(pkg);
             caption(card, droidDeck ? "STEAM GAMEPLAY (DEFAULT)" : "GAMEPLAY (ALL GAMES)");
             rateChoices(card, pkg, gameplay, "Menu rate");
-            screenChoices(card, pkg, gameplay, "Menu setting");
         }
 
         List<Profile> games = profiles.gamesOf(pkg);
@@ -513,7 +511,6 @@ public final class MainActivity extends Activity {
                         card.addView(find);
                     }
                     rateChoices(card, pkg, game.id, inherit);
-                    screenChoices(card, pkg, game.id, inherit);
                 }
             }
         }
@@ -540,30 +537,6 @@ public final class MainActivity extends Activity {
                 profiles.setRate(id, hz);
                 if (hz != 0 && !Settings.System.canWrite(this))
                     Toast.makeText(this, "First grant Modify system settings", Toast.LENGTH_LONG).show();
-                refresh(pkg);
-            });
-            row.addView(chip, weighted(i));
-        }
-        card.addView(row);
-    }
-
-    /** Lower screen on/off when this app or game opens. */
-    private void screenChoices(LinearLayout card, String pkg, String id, String inheritLabel) {
-        TextView caption = ui.text("Lower screen", 11, Ui.MUTED, false);
-        caption.setPadding(0, ui.dp(8), 0, 0);
-        card.addView(caption);
-        LinearLayout row = new LinearLayout(this);
-        row.setPadding(0, ui.dp(4), 0, 0);
-        String[] labels = { inheritLabel, "Both screens", "Top only" };
-        int[] values = { ProfileStore.SCREEN_KEEP, ProfileStore.SCREEN_BOTH,
-                ProfileStore.SCREEN_TOP_ONLY };
-        int current = profiles.screen(id);
-        for (int i = 0; i < values.length; i++) {
-            int mode = values[i];
-            TextView chip = ui.chip(labels[i], current == mode, Ui.SUCCESS, 11, 8);
-            chip.setContentDescription("Lower screen: " + labels[i]);
-            chip.setOnClickListener(v -> {
-                profiles.setScreen(id, mode);
                 refresh(pkg);
             });
             row.addView(chip, weighted(i));

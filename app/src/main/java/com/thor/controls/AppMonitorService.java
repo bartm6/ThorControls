@@ -80,8 +80,8 @@ public final class AppMonitorService extends AccessibilityService {
                 return;
             }
             if (profiles.enabled() && activePkg != null && key != null
-                    && (key.startsWith("hz.") || key.startsWith("screen."))) {
-                String id = key.substring(key.indexOf('.') + 1);
+                    && key.startsWith("hz.")) {
+                String id = key.substring(3);
                 if (id.equals(ProfileStore.appId(activePkg))
                         || (activeGameId != null && id.equals(activeGameId))
                         || (activeGameId != null && id.equals(ProfileStore.gameplayId(activePkg)))) {
@@ -108,11 +108,9 @@ public final class AppMonitorService extends AccessibilityService {
     }
 
 
-    /** Sends the effective refresh rate and lower-screen mode for this app/game. */
+    /** Sends the effective refresh rate for this app/game. */
     private void pushTarget(String pkg, String gameId) {
-        String id = gameId == null ? ProfileStore.appId(pkg) : gameId;
-        rates.onTargetChanged(profiles.rateFor(pkg, gameId),
-                profiles.screenFor(pkg, gameId), id);
+        rates.onTargetChanged(profiles.rateFor(pkg, gameId));
     }
 
     private void scheduleRateRefresh() {
