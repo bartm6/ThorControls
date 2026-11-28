@@ -40,18 +40,26 @@ Needs [Git](https://git-scm.com/download/win) and [Node.js](https://nodejs.org)
 
 | Command | What it does |
 |---|---|
-| `npm run deploy` | Checks the project, commits everything, pushes to `main`. GitHub builds a **test APK** (Actions → Artifacts). |
-| `npm run deploy -- -m "what changed"` | Same, with your own commit message. |
-| `npm run bump` | Raises `versionName` (1.1.0 → 1.1.1) and `versionCode` in `app/build.gradle`. |
-| `npm run release` | Deploy + tag `v<versionName>`: GitHub builds and publishes a **Release** (needs the signing secrets). |
+| `npm run setup-signing` | **Once.** Creates the permanent signing key in `%USERPROFILE%\ThorControls-signing` (outside the project) and the 4 GitHub secrets. Back that folder up. |
+| `npm run deploy` | Checks the project, raises the version (1.1.1 → 1.1.2), commits, pushes. GitHub builds the APK and publishes it as a **prerelease**. |
+| `npm run deploy -- -m "what changed"` | Same, with your own commit message (shown in the prerelease notes). |
+| `npm run deploy -- --no-bump` | Push without a new version (no new prerelease). |
+| `npm run bump` | Only raise the version. |
 
-The checks: Git set up and on `main`; build files and the GitHub workflow
-present; all Java files inside the `com.thor.controls` folder; no `.jks`,
-`.keystore`, `.pem`, `.env` or `local.properties` uploaded; and, if Android
-Studio's SDK 35 and Java 17 are installed, a local Gradle build (skip with
-`--skip-build`). If any check fails, nothing is uploaded. The same commands are
-under **Terminal → Run Task → Thor: …**. The first run links this folder to
-`github.com/bartm6/ThorControls` and asks you to sign in to GitHub once.
+**Full release:** when a prerelease is good, open **GitHub → Actions → Publish
+full release → Run workflow**. Leave the version empty for the newest
+prerelease, or type one (e.g. `1.1.3`). The tested APK itself is promoted, not
+rebuilt.
+
+The deploy checks: Git set up and on `main`; build files and workflows present;
+all Java files inside the `com.thor.controls` folder; no `.jks`, `.keystore`,
+`.pem`, `.env` or `local.properties` uploaded; and, if Android Studio's SDK 35
+and Java 17 are installed, a local Gradle build (skip with `--skip-build`). If
+any check fails, nothing is uploaded. The same commands are under
+**Terminal → Run Task → Thor: …**.
+
+Without the signing secrets, builds are only test APKs under Actions →
+Artifacts: their key changes every run, so they are never published.
 
 ## Building and downloading the optimized APK
 
@@ -75,10 +83,11 @@ Plugin 8.7.3, Gradle 8.9, JDK 17, and compile SDK 35.
 2. Open **Actions → Build installable APK → Run workflow** (or push to `main`).
 3. Open the green workflow run, then download the `ThorControls-v1.1.0-APK`
    artifact. Extract the ZIP to get `ThorControls-v1.1.0-arm64.apk`.
-4. To publish it under **Releases**, configure persistent signing (below), then
-   create the tag `v1.1.0` from `main`. The workflow attaches that APK to a
-   GitHub prerelease. **Test-signed artifacts are deliberately not published**
-   as update candidates, because their signatures change between runs.
+4. With persistent signing configured (`npm run setup-signing`, or manually
+   below), every push to `main` with a new version is published as a GitHub
+   **prerelease**; promote it with **Actions → Publish full release**.
+   **Test-signed artifacts are deliberately not published** as update
+   candidates, because their signatures change between runs.
 
 For local debugging, run `./gradlew :app:assembleDebug` (Windows: `gradlew.bat`).
 For the optimized APK, run `./gradlew :app:assembleRelease`; the APK will be in

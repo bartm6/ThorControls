@@ -1,12 +1,15 @@
 #!/usr/bin/env node
-// ThorControls deploy: check the project, commit, push to GitHub (which builds
-// the APK), and optionally tag a release. No npm dependencies.
+// ThorControls deploy: check the project, raise the version, commit and push to
+// GitHub. GitHub then builds the APK and publishes it as a prerelease.
+// No npm dependencies.
 //
-//   npm run deploy                     check + commit + push (test APK in Actions)
+//   npm run deploy                     check + bump version + commit + push
 //   npm run deploy -- -m "message"     same, with your own commit message
-//   npm run release                    deploy + tag v<versionName> (publishes a Release)
-//   npm run bump                       raise versionName (x.y.Z+1) and versionCode
-//   add --skip-build to skip the local Gradle build check
+//   npm run bump                       only raise versionName (x.y.Z+1) and versionCode
+//   --skip-build                       skip the local Gradle build check
+//   --no-bump                          keep the current version (no new prerelease)
+//
+// Full releases: GitHub > Actions > "Publish full release" > Run workflow.
 
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -17,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 const REPO_URL = 'https://github.com/bartm6/ThorControls.git';
 const ACTIONS_URL = 'https://github.com/bartm6/ThorControls/actions';
 const RELEASES_URL = 'https://github.com/bartm6/ThorControls/releases';
+const SECRETS_URL = 'https://github.com/bartm6/ThorControls/settings/secrets/actions';
 const GRADLE_FILE = 'app/build.gradle';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -62,24 +66,28 @@ function readVersion() {
   return { name: name[1], code: Number(code[1]), gradle };
 }
 
-// ------------------------------------------------------------------ bump
-if (flag('--bump')) {
+/** Raise versionName x.y.Z by one and versionCode by one. Returns the new version. */
+function bumpVersion() {
   const v = readVersion();
+  if (!/^\d+\.\d+\.\d+$/.test(v.name)) fail(`versionName '${v.name}' is not x.y.z`);
   const parts = v.name.split('.').map(Number);
-  if (parts.some(Number.isNaN)) fail(`versionName '${v.name}' is not x.y.z`);
-  parts[parts.length - 1] += 1;
+  parts[2] += 1;
   const next = parts.join('.');
   const updated = v.gradle
     .replace(/^(\s*versionName\s+)'[^']+'/m, `$1'${next}'`)
     .replace(/^(\s*versionCode\s+)\d+/m, `$1${v.code + 1}`);
   fs.writeFileSync(GRADLE_FILE, updated);
   ok(`Version ${v.name} (${v.code}) -> ${next} (${v.code + 1})`);
-  console.log('  Now run: npm run release');
+  return { name: next, code: v.code + 1 };
+}
+
+if (flag('--bump')) {
+  bumpVersion();
   process.exit(0);
 }
 
-const release = flag('--release');
 const skipBuild = flag('--skip-build');
+const noBump = flag('--no-bump');
 
 // --------------------------------------------------------- 1. git setup
 step('Checking Git');
@@ -192,11 +200,15 @@ if (skipBuild) {
     warn('GitHub will build it; install Android Studio once if you want errors caught before pushing.');
   } else {
     const isWin = process.platform === 'win32';
-    const gradlew = isWin ? 'gradlew.bat' : './gradlew';
     if (!isWin) fs.chmodSync('gradlew', 0o755);
-    const r = spawnSync(gradlew, ['--no-daemon', ':app:assembleDebug'], {
-      stdio: 'inherit', shell: isWin, env: { ...process.env, ANDROID_HOME: sdk },
-    });
+    const gradleArgs = ['--no-daemon', ':app:assembleDebug'];
+    const env = { ...process.env, ANDROID_HOME: sdk };
+    // .bat files need cmd.exe on Windows; calling it directly avoids Node's
+    // "args with shell: true" deprecation warning.
+    const r = isWin
+      ? spawnSync(process.env.ComSpec || 'cmd.exe', ['/d', '/c', 'gradlew.bat', ...gradleArgs],
+        { stdio: 'inherit', env })
+      : spawnSync('./gradlew', gradleArgs, { stdio: 'inherit', env });
     if (r.status !== 0) fail('Local build failed. Fix the errors above, then run deploy again (nothing was uploaded).');
     ok('Builds locally');
   }
@@ -218,9 +230,17 @@ if (remoteHasMain && !hasLocalCommit) {
 
 git('add', '-A');
 const staged = gitTry('diff', '--cached', '--quiet').code !== 0;
+let published = version.name;
 if (staged) {
   console.log(gitTry('status', '--short').out.split('\n').map((l) => '    ' + l).join('\n'));
-  const message = option('-m', '--message') || `Update ThorControls v${version.name}`;
+  if (!noBump) {
+    // Every deploy gets its own version, so GitHub can publish it as a new
+    // prerelease and the in-app updater sees it as newer.
+    published = bumpVersion().name;
+    git('add', GRADLE_FILE);
+  }
+  const message = option('-m', '--message')
+    || (noBump ? `Update ThorControls (still v${published})` : `ThorControls v${published}`);
   git('commit', '--quiet', '-m', message);
   ok(`Committed: "${message}"`);
 } else {
@@ -241,28 +261,17 @@ if (remoteHasMain && gitTry('merge-base', '--is-ancestor', 'origin/main', 'HEAD'
 // ------------------------------------------------------------- 5. push
 step('Uploading to GitHub');
 const ahead = !remoteHasMain || gitTry('rev-list', '--count', 'origin/main..HEAD').out !== '0';
-if (ahead) {
-  git('push', '-u', 'origin', 'main');
-  ok('Pushed to main: GitHub is now building a test APK');
-} else if (!release) {
+if (!ahead) {
   ok('GitHub already has everything. Nothing to deploy.');
   process.exit(0);
 }
+git('push', '-u', 'origin', 'main');
+ok('Pushed to main');
 
-// ---------------------------------------------------------- 6. release
-if (release) {
-  step(`Publishing release v${version.name}`);
-  const tag = `v${version.name}`;
-  const localTag = gitTry('rev-parse', '--verify', '--quiet', `refs/tags/${tag}`).code === 0;
-  const remoteTag = gitTry('ls-remote', '--tags', 'origin', `refs/tags/${tag}`).out !== '';
-  if (localTag || remoteTag)
-    fail(`${tag} was already released. Run "npm run bump" to raise the version, then "npm run release".`);
-  git('tag', '-a', tag, '-m', `ThorControls ${tag}`);
-  git('push', 'origin', tag);
-  ok(`Tagged ${tag}: GitHub is building and publishing the release`);
-  warn('A Release only appears if the 4 THOR_ signing secrets are set in the repo settings.');
-  console.log(`\n  Releases: ${RELEASES_URL}`);
-}
-
-console.log(`\n  Watch the build: ${ACTIONS_URL}`);
-console.log('  When it turns green: open the run, then Artifacts, then download the APK.\n');
+console.log(`\n  GitHub is now building v${published} (about 5 minutes).`);
+if (noBump || !staged) console.log('  The version did not change, so this build will not become a new prerelease.');
+console.log(`  Watch it:     ${ACTIONS_URL}`);
+console.log(`  Prereleases:  ${RELEASES_URL}`);
+console.log('  No prerelease appears until the signing key is set up: npm run setup-signing');
+console.log(`  (it is already set up if ${SECRETS_URL} lists 4 THOR_ secrets)`);
+console.log('  Happy with a build? Actions > "Publish full release" > Run workflow.\n');

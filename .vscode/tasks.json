@@ -39,7 +39,7 @@
       "problemMatcher": []
     },
     {
-      "label": "Thor: Deploy to GitHub (test APK)",
+      "label": "Thor: Deploy (builds a prerelease)",
       "type": "shell",
       "command": "npm",
       "args": [
@@ -52,12 +52,12 @@
       "problemMatcher": []
     },
     {
-      "label": "Thor: Publish release",
+      "label": "Thor: Set up signing key (once)",
       "type": "shell",
       "command": "npm",
       "args": [
         "run",
-        "release"
+        "setup-signing"
       ],
       "options": {
         "cwd": "${workspaceFolder}"

@@ -1,0 +1,10 @@
+# Keep one line-ending style in the repo (stops Git's "LF will be replaced by
+# CRLF" warnings on Windows, and keeps gradlew runnable on GitHub's Linux builder).
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+*.jar binary
+*.png binary
+*.jks binary

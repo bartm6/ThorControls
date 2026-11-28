@@ -1,0 +1,65 @@
+name: Publish full release
+
+# Run by hand when a prerelease has been tested and is good:
+# GitHub > Actions > "Publish full release" > Run workflow.
+# The same APK is promoted (not rebuilt), so what you tested is what ships.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to publish, e.g. 1.1.3. Leave empty for the newest prerelease.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Promote prerelease to full release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REQUESTED: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          requested="${REQUESTED// /}"
+          if [[ -n "$requested" ]]; then
+            if [[ ! "$requested" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::'$requested' is not a version like 1.1.3"
+              exit 1
+            fi
+            tag="v${requested#v}"
+          else
+            tag="$(gh release list -R "$REPO" --limit 100 \
+              --json tagName,isPrerelease,isDraft,createdAt \
+              --jq '[.[] | select(.isPrerelease and (.isDraft | not))] | sort_by(.createdAt) | last | .tagName // ""')"
+            if [[ -z "$tag" ]]; then
+              echo "::error::There is no prerelease to publish. Run npm run deploy first."
+              exit 1
+            fi
+          fi
+
+          if ! info="$(gh release view "$tag" -R "$REPO" --json isPrerelease,assets 2>/dev/null)"; then
+            echo "::error::Release $tag does not exist."
+            exit 1
+          fi
+          if [[ "$(jq -r '[.assets[].name | select(test("^ThorControls-v.*-arm64\\.apk$"))] | length' <<<"$info")" == 0 ]]; then
+            echo "::error::$tag has no ThorControls APK attached."
+            exit 1
+          fi
+          if [[ "$(jq -r .isPrerelease <<<"$info")" != 'true' ]]; then
+            echo "::notice::$tag is already a full release."
+            echo "$tag was already a full release" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          gh release edit "$tag" -R "$REPO" --prerelease=false --latest \
+            --title "ThorControls ${tag}" \
+            --notes "ThorControls ${tag}: ARM64 APK, R8-optimized, signed with the permanent release key."
+          echo "Published full release $tag" >> "$GITHUB_STEP_SUMMARY"
+          echo "https://github.com/${REPO}/releases/tag/${tag}" >> "$GITHUB_STEP_SUMMARY"
