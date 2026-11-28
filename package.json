@@ -1,0 +1,10 @@
+{
+  "name": "thorcontrols",
+  "private": true,
+  "description": "Deploy helpers for the ThorControls Android app (no dependencies).",
+  "scripts": {
+    "deploy": "node tools/deploy.mjs",
+    "release": "node tools/deploy.mjs --release",
+    "bump": "node tools/deploy.mjs --bump"
+  }
+}

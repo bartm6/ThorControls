@@ -1,0 +1,313 @@
+# ThorControls
+
+Android application for controlling the AYN Thor per foreground app: refresh rate
+(60 Hz / 120 Hz / Manual) and lower screen on/off. Formerly *ThorRefreshRateControl*;
+since v1.1.0 the application ID is `com.thor.controls`.
+
+## Features
+
+- Accessibility-based monitoring of the **upper display** (display 0).
+- On/off switch and two-column app listing on wider screens.
+- **All apps** contains every observed app, including apps assigned to a category.
+  It starts collapsed on each fresh launch; tap the header to expand it.
+- User-created categories appear below All apps with small, borderless headers.
+  Tap a category name for **Rename**, its chevron to collapse/expand, or its red
+  trash icon to delete it. Use **+** on the All apps heading to create a category.
+- Unassigned app cards show **+** instead of an Apps dropdown. Assign a category
+  using that button; assigned cards display the selected category dropdown.
+  Changes are stored locally and persist after closing the app or restarting
+  the device; deleting a category preserves refresh-rate profiles.
+- App menu/gameplay defaults and supported per-game profiles remain independent of
+  display categories.
+- Per-app/game **Lower screen** setting: turn the bottom screen on or off
+  automatically when that app or game opens (v1.0.13).
+- RetroArch game detection through its optional local Network Commands status.
+- Optional DroidDeck Steam-game detection through its local content provider.
+  The DUMP permission can be granted through AYN's existing system bridge, or
+  with a user-initiated, device-local wireless ADB pairing flow.
+- Steam titles are resolved only after tapping **Find name**: app-private cache,
+  DroidDeck's local library, then Steam's HTTPS API.
+- Existing preferences, saved game names, and one-time profile migrations are
+  preserved. The existing Android accessibility service reinitializes when
+  Android reconnects it after a reboot, and attempts to apply the visible app's
+  saved profile without requiring an extra window switch. Manual changes made outside this app are not overridden until an
+  applicable profile change, as in the original implementation.
+
+## Deploying from VS Code (one command)
+
+Needs [Git](https://git-scm.com/download/win) and [Node.js](https://nodejs.org)
+(no `npm install` needed). Open a terminal in VS Code (**Terminal → New Terminal**):
+
+| Command | What it does |
+|---|---|
+| `npm run deploy` | Checks the project, commits everything, pushes to `main`. GitHub builds a **test APK** (Actions → Artifacts). |
+| `npm run deploy -- -m "what changed"` | Same, with your own commit message. |
+| `npm run bump` | Raises `versionName` (1.1.0 → 1.1.1) and `versionCode` in `app/build.gradle`. |
+| `npm run release` | Deploy + tag `v<versionName>`: GitHub builds and publishes a **Release** (needs the signing secrets). |
+
+The checks: Git set up and on `main`; build files and the GitHub workflow
+present; all Java files inside the `com.thor.controls` folder; no `.jks`,
+`.keystore`, `.pem`, `.env` or `local.properties` uploaded; and, if Android
+Studio's SDK 35 and Java 17 are installed, a local Gradle build (skip with
+`--skip-build`). If any check fails, nothing is uploaded. The same commands are
+under **Terminal → Run Task → Thor: …**. The first run links this folder to
+`github.com/bartm6/ThorControls` and asks you to sign in to GitHub once.
+
+## Building and downloading the optimized APK
+
+The GitHub Actions workflow builds the **ARM64-only optimized release** APK, not
+`assembleDebug`. It uses the existing app implementation and pins Android Gradle
+Plugin 8.7.3, Gradle 8.9, JDK 17, and compile SDK 35.
+
+- R8 optimizes and removes unused Java bytecode (including unused dependency code).
+- Android removes unreferenced resources.
+- Only the Thor-compatible `arm64-v8a` native libraries are packaged for release;
+  `assembleDebug` remains multi-ABI for development.
+- Native libraries are compressed in the APK. This reduces the APK download size
+  but **increases installed storage** because Android extracts them on install.
+- The `libadb-android` and Conscrypt dependencies remain: they are needed for
+  optional on-device wireless ADB pairing. Replacing or deleting them is not a
+  safe size optimization without pairing regression tests.
+
+### Download via GitHub
+
+1. Upload the project root to `main`, including `.github/workflows/build-apk.yml`.
+2. Open **Actions → Build installable APK → Run workflow** (or push to `main`).
+3. Open the green workflow run, then download the `ThorControls-v1.1.0-APK`
+   artifact. Extract the ZIP to get `ThorControls-v1.1.0-arm64.apk`.
+4. To publish it under **Releases**, configure persistent signing (below), then
+   create the tag `v1.1.0` from `main`. The workflow attaches that APK to a
+   GitHub prerelease. **Test-signed artifacts are deliberately not published**
+   as update candidates, because their signatures change between runs.
+
+For local debugging, run `./gradlew :app:assembleDebug` (Windows: `gradlew.bat`).
+For the optimized APK, run `./gradlew :app:assembleRelease`; the APK will be in
+`app/build/outputs/apk/release/app-release.apk`.
+
+### Signing for safe updates
+
+With no secrets configured, the optimized release APK is **debug-signed** using
+GitHub's temporary runner key. It remains available for testing as an Actions
+artifact but is **not** published as an in-app update. Its signing certificate
+is NOT stable between runs: a future APK may not install over it.
+Uninstalling the old app deletes its stored settings. Public releases should
+use the same private signing key for every build.
+
+Generate a persistent `.jks` keystore locally using the JDK `keytool` command:
+
+```sh
+keytool -genkeypair -v -keystore thor-release.jks -alias thor \
+  -keyalg RSA -keysize 3072 -validity 10000
+```
+
+Store the keystore and passwords securely **outside Git**. Base64-encode the
+`.jks` file (PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes('thor-release.jks'))`).
+In **Settings → Secrets and variables → Actions → New repository secret**, set:
+
+- `THOR_KEYSTORE_BASE64`: encoded keystore file
+- `THOR_KEYSTORE_PASSWORD`: keystore password
+- `THOR_KEY_ALIAS`: `thor` (or the alias chosen when generating the key)
+- `THOR_KEY_PASSWORD`: key password
+
+The next build automatically uses this key; no source overrides, separate app
+variant, or credentials in the repository are required. **Never publish the
+`.jks` file or any signing password.** Signatures must match to install over
+an existing version; previously installed APKs signed with a different key
+cannot be upgraded in place.
+
+## v1.1.0: renamed to ThorControls
+
+The app is now **ThorControls**, inside and out: app name, application ID
+`com.thor.controls`, Java package, preferences file (`thor_controls_profiles`),
+update provider, APK/artifact names, and the GitHub repo `bartm6/ThorControls`
+used by the in-app updater.
+
+**This is a new Android app, not an in-place update** of ThorRefreshRateControl
+(`com.thor.refreshrate`). To move your settings:
+
+1. In the **old** app, long-press the update icon → **Backup settings**.
+2. Install ThorControls, open it and grant **Modify system settings**,
+   **Accessibility** and (optionally) DroidDeck detection again.
+3. Long-press the update icon → **Restore settings** and pick the backup.
+4. **Uninstall the old app** (or at least disable its accessibility service):
+   two copies would both switch the refresh rate and the lower screen.
+
+The old app's updater will not offer ThorControls (different package);
+install the first ThorControls APK manually. From then on, updates work as before.
+
+## v1.0.13: automatic lower screen per app/game
+
+Every app card now has a **Lower screen** row under its refresh-rate row:
+**No change** (default), **Both screens** or **Top only**. Emulators and
+DroidDeck get one for the menu and one for gameplay, and each individual game
+can override it. Inheritance is the same as for refresh rates:
+game → gameplay default → app.
+
+- It is applied **once each time you switch app/game** (or change that
+  setting). If you turn the lower screen on/off yourself afterwards (e.g. AYN
+  button long-press), the app does not fight you until the next switch.
+- It uses the same `dual_screen_display_mode` setting and AYN bridge as the
+  rate controller, on the same worker thread, so the two never race:
+  - *Both screens* turns the lower screen on **before** any rate write.
+  - *Top only* turns it off **after** the rate write (which still needs both
+    screens on for a moment, as in v1.0.12).
+- Only toggles between both (`0`) and top-only (`1`); bottom-only or unknown
+  modes are left alone. Nothing happens while the device is asleep, and
+  nothing changes when the master switch is off.
+- Settings are stored as `screen.<profile>` and included in backup/restore.
+- No new permissions.
+
+**Hardware validation required:** test switching between a *Top only* game and
+a *Both screens* app, with and without a refresh-rate change in between.
+
+## v1.0.12: back to basics
+
+v1.0.5-v1.0.11 added untested mechanisms (virtual AYN-button presses, the
+AYN panel, a 60-120 range, timers, extra detection logic) that made switching
+unreliable and could black out the lower screen. v1.0.12 returns to the v1.0.4
+app (detection, profiles, UI) with a much smaller refresh-rate controller:
+
+- Values are locked exactly as in v1.0.4: 60/60 or 120.00001/120.00001.
+- They are only written while both screens are on and have been stable for
+  2 seconds. In top-only mode the lower screen is switched on for the write
+  and off again 1.5 seconds later.
+- A switch is applied 0.5 s after the foreground app settles.
+- No key presses, no overlays, no extra settings.
+- Failures never loop: a target that failed is not retried until a different
+  one is requested.
+- If the lower screen was turned off another way (e.g. long-pressing the AYN
+  button), the app waits until it is on again instead of forcing anything.
+- "Current version" is shown next to the update button.
+
+## v1.0.4: restore the original lower-screen state after switching
+
+The lower display is now turned on **temporarily** if the stock Thor was in
+**top-screen-only** mode when a refresh-rate change was needed. The controller
+waits for both panels to be ready, applies the selected profile, waits another
+1.5 seconds, and requests top-screen-only mode again. If the lower screen was
+**already on**, it is never marked as temporary and remains on.
+
+- A no-op profile does not toggle the lower display.
+- The current foreground profile is always checked again after waking; an old
+  request cannot apply the wrong game's rate.
+- Interrupted attempts have a bounded recovery timer and a short-lived saved
+  temporary-wake marker, so service reconnection can restore top-only mode.
+- AYN mode changes are verified and retried up to three times. The controller
+  does not switch modes while the device is asleep or force unknown display modes.
+- This changes only the existing rate controller and monitoring-service cleanup;
+  UI, profiles, categories, permission handling, and signing are unchanged.
+
+**Hardware validation is required.** This only controls the Thor's stock
+`dual_screen_display_mode` setting, not third-party lower-screen-off utilities.
+An unresponsive vendor bridge, force-stop, or a power interruption may prevent
+restoration until the monitor reconnects. If a user manually requests the lower
+panel on *during* the temporary wake, Android exposes no separate event to
+reliably distinguish that request from the app's own wake.
+
+## v1.0.3: wake lower display before a refresh-rate switch
+
+The AYN Thor's refresh-rate settings affect the entire device. When a saved
+profile actually requires a rate change and the stock display mode is
+**top screen only** (`dual_screen_display_mode = 1`), the app requests
+**dual-screen mode** (`0`) using the same built-in AYN privileged bridge as
+its existing rate-switch code. It waits for the vendor assistant's mode change
+and the original 2-second panel settling guard before applying the profile.
+In v1.0.3, the lower screen stayed on afterwards; v1.0.4 restores the original top-only state.
+
+- A rate that is already active does not wake the lower screen unnecessarily.
+- A sleeping device is never woken by app monitoring.
+- Bottom-only or unknown vendor modes are not changed automatically.
+- If the bridge cannot enable the lower panel, **no refresh-rate write occurs**.
+- The accessibility service retries the current effective profile after the
+  display-mode observer or a successful wake request, rather than applying a
+  stale earlier profile.
+- No new permissions, background polling, settings keys, or categories.
+- The existing application ID and `thor_refresh_profiles` storage are unchanged.
+
+**Hardware validation required:** The stock firmware screen-mode listener may
+be delayed, and third-party "deep off" utilities may power off the panel
+without changing `dual_screen_display_mode`; the app does not bypass those
+utilities or issue unverified panel-power shell commands. Test a 60 → 120 and
+120 → 60 transition on the Thor while the bottom panel starts in *top-only*
+mode. A normal in-place APK update retains stored profiles only if signing
+certificates match.
+
+## v1.0.2: second-screen safety and manual updates
+
+- **Display safety:** Android's `min_refresh_rate` and `peak_refresh_rate` keys are
+  global. On stock AYN Thor firmware, changing them when the bottom panel is
+  disabled can leave the bottom panel black. Switching now **does not write**
+  these settings in top-only, bottom-only, or sleeping states. It waits for
+  `dual_screen_display_mode=0`, both displays awake, and a two-second settling
+  period before reapplying the active app's profile. The existing saved profiles
+  remain untouched. This reduces a known firmware trigger; device testing is
+  still necessary, and an already-black panel may require a restart.
+- **Updater:** Tap the circular-arrow icon immediately left of the on/off switch
+  to check `bartm6/ThorControls` GitHub Releases. If a newer ARM64 APK
+  is available, confirm to download it and open the Android package installer.
+  It never installs without your action. The APK's package, version, and signing
+  certificate are verified before opening the installer. GitHub's SHA-256 asset
+  digest is verified whenever it is provided by the Releases API. The updater
+  does not poll in the background.
+- **Backup/restore:** **Long-press the update icon** to open **Backup settings**
+  or **Restore settings**. The backup is a JSON document saved using Android's
+  file picker; it contains all per-app settings, categories, profile rates,
+  master switch settings, and cached Steam game names. Display ownership state
+  is intentionally excluded, because it belongs to the old boot/session.
+
+### Important: keeping already-configured apps
+
+An update **with the same application ID and same signing key** keeps all
+settings automatically. The app ID and preferences filename are unchanged.
+
+**Previously downloaded GitHub Actions debug APKs may have different keys.**
+Android will refuse an in-place update from those to your new permanently
+signed APK. Never uninstall the existing app before preserving your settings:
+
+1. While running the old app, if it has the backup feature, long-press the
+   update icon, choose **Backup settings**, and save the JSON document.
+2. If the *installed* old version has no backup option, it cannot export via
+   this new app until it can be installed over it with the matching signature.
+   In that case do **not uninstall** just to apply the update; keep the current
+   profiles intact until a safe migration path is arranged (e.g. extracting
+   preferences with an existing authorized ADB/root backup method).
+3. Once the old data has been safely backed up, install the newly signed
+   release and use **Restore settings** (long-press the update icon).
+
+The updater refuses different signing certificates to prevent accidentally
+encouraging deletion of user settings. Persistent signing is required for
+future one-tap updates. See **Signing for safe updates** above.
+
+### Compatibility
+
+Since v1.1.0 the application ID is `com.thor.controls` (see the v1.1.0 notes). `targetSdk 33` is intentionally retained; updating
+it would change Android behavior and requires separate testing. The application
+uses Android Gradle Plugin 8.7.3 with Gradle 8.9.
+
+A GitHub build verifies compilation, R8 generation, ABI selection, and APK
+signature, but **device testing is still required** for wireless ADB pairing,
+refresh-rate changes, and service reconnection after a reboot.
+
+## Permissions / security
+
+- **Modify system settings** changes the two Android system refresh-rate values.
+- **Accessibility** observes the foreground app's package/activity on the upper
+  display and does not capture keystrokes or screen text.
+- **DUMP** is an optional, user-granted Android privileged permission used for
+  supported external game-state integrations.
+- **Internet** supports local RetroArch status and an explicitly requested
+  Steam title lookup; **Wi-Fi state** supports optional local ADB pairing.
+
+Android controls accessibility-service reconnection. If the service is disabled,
+force-stopped, or blocked by firmware after boot, automatic switching cannot run
+until Android re-enables/reconnects it; the stored settings remain intact.
+
+The application requires no external UI framework or telemetry service.
+The two third-party dependencies in `app/build.gradle` support the optional
+one-time local ADB pairing workflow.
+
+## Compatibility
+
+`targetSdk 33` is intentionally retained: increasing it would change Android
+runtime behavior and requires separate regression testing. The project uses
+Android Gradle Plugin 8.7.3 and Gradle 8.9 (the compatible release pair).

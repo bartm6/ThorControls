@@ -1,0 +1,13 @@
+.gradle/
+.idea/
+/build/
+**/build/
+local.properties
+*.iml
+.DS_Store
+
+# Never upload signing keys
+*.jks
+*.keystore
+*.p12
+node_modules/
