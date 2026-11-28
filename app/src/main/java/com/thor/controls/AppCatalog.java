@@ -1,51 +1,61 @@
 package com.thor.controls;
 
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
-/** Recent-app shortcuts, without scanning installed packages. */
+/** Every app on the device that has a launcher icon. Call off the UI thread. */
 final class AppCatalog {
     private AppCatalog() { }
 
-    /** A short MRU list of distinct app packages, latest first. */
-    static String recordRecent(String previous, String packageName) {
-        if (packageName == null || packageName.isEmpty() || packageName.contains("\n"))
-            return previous == null ? "" : previous;
-        List<String> result = new ArrayList<>();
-        result.add(packageName);
-        if (previous != null && !previous.isEmpty()) {
-            for (String pkg : previous.split("\n")) {
-                if (result.size() == 4) break;
-                if (!pkg.isEmpty() && !result.contains(pkg)) result.add(pkg);
-            }
+    static final class App {
+        final String packageName;
+        final String label;
+
+        App(String packageName, String label) {
+            this.packageName = packageName;
+            this.label = label;
         }
-        return String.join("\n", result);
     }
 
-    static List<Profile> recent(List<Profile> profiles, String orderedPackages) {
-        List<Profile> result = new ArrayList<>();
-        Set<String> used = new HashSet<>();
-        if (orderedPackages != null && !orderedPackages.isEmpty()) {
-            for (String pkg : orderedPackages.split("\n")) {
-                for (Profile profile : profiles) {
-                    if (!profile.game && pkg.equals(profile.packageName) && used.add(pkg)) {
-                        result.add(profile);
-                        break;
-                    }
-                }
-                if (result.size() == 4) return result;
-            }
+    static List<App> launchableApps(Context context) {
+        PackageManager pm = context.getPackageManager();
+        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+        List<App> apps = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (ResolveInfo info : pm.queryIntentActivities(launcher, 0)) {
+            if (info.activityInfo == null) continue;
+            String pkg = info.activityInfo.packageName;
+            if (pkg.equals(context.getPackageName()) || !seen.add(pkg)) continue;
+            apps.add(new App(pkg, label(pm, pkg)));
         }
-        // After upgrading, use existing last-seen timestamps to fill initial slots.
-        List<Profile> byTime = new ArrayList<>();
-        for (Profile profile : profiles) if (!profile.game) byTime.add(profile);
-        byTime.sort((a, b) -> Long.compare(b.lastSeen, a.lastSeen));
-        for (Profile profile : byTime) {
-            if (used.add(profile.packageName)) result.add(profile);
-            if (result.size() == 4) break;
+        apps.sort((a, b) -> {
+            int byName = a.label.compareToIgnoreCase(b.label);
+            return byName != 0 ? byName : a.packageName.compareTo(b.packageName);
+        });
+        return apps;
+    }
+
+    /** The app's name, or null when it is not installed. */
+    static String labelOrNull(PackageManager pm, String pkg) {
+        try {
+            ApplicationInfo info = pm.getApplicationInfo(pkg, 0);
+            CharSequence name = pm.getApplicationLabel(info);
+            return name == null || name.length() == 0 ? pkg : name.toString();
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
         }
-        return result;
+    }
+
+    private static String label(PackageManager pm, String pkg) {
+        String name = labelOrNull(pm, pkg);
+        return name == null ? pkg : name;
     }
 }

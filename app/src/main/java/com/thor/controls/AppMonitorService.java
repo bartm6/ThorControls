@@ -7,8 +7,6 @@ import android.content.IntentFilter;
 import android.content.Context;
 import android.database.ContentObserver;
 import android.provider.Settings;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageManager;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Handler;
@@ -77,6 +75,10 @@ public final class AppMonitorService extends AccessibilityService {
                 main.post(this::syncEnabledState);
                 return;
             }
+            if (ProfileStore.SELECTED.equals(key)) {
+                main.post(this::reapplyForeground);
+                return;
+            }
             if (profiles.enabled() && activePkg != null && key != null
                     && (key.startsWith("hz.") || key.startsWith("screen."))) {
                 String id = key.substring(key.indexOf('.') + 1);
@@ -139,6 +141,20 @@ public final class AppMonitorService extends AccessibilityService {
         // Even if no foreground app can be identified after screen-on, restore
         // a lower panel that this service temporarily enabled for a rate write.
         rates.resumeTemporaryRestore();
+    }
+
+    /** The chosen-apps list changed: re-evaluate the app on screen. */
+    private void reapplyForeground() {
+        if (profiles == null || !profiles.enabled() || activePkg == null) return;
+        String pkg = activePkg;
+        String gameplay = activeGameId != null && activeGameId.equals(ProfileStore.gameplayId(pkg))
+                ? activeGameId : null;
+        activeId = null;
+        activePkg = null;
+        activeGameId = null;
+        stopRetroWatcher();
+        stopDroidWatcher();
+        setForeground(pkg, gameplay);
     }
 
     /** Off means no app work, no game polling, and no retained FPS override. */
@@ -208,7 +224,8 @@ public final class AppMonitorService extends AccessibilityService {
         String id = gameId == null ? ProfileStore.appId(pkg) : gameId;
         // For DroidDeck, session focus (not UI activity/secondary-screen events)
         // determines whether the user is in Steam's menu or a game.
-        boolean observingDroidDeck = ActivityModeDetector.isDroidDeck(pkg)
+        boolean selected = profiles.isSelected(pkg);
+        boolean observingDroidDeck = selected && ActivityModeDetector.isDroidDeck(pkg)
                 && DroidDeckProbe.hasPermission(this);
         if (id.equals(activeId) && (!observingDroidDeck || droidTask != null)) return;
         boolean newPackage = !pkg.equals(activePkg);
@@ -218,7 +235,11 @@ public final class AppMonitorService extends AccessibilityService {
 
         if (newPackage) stopRetroWatcher();
         if (!observingDroidDeck) stopDroidWatcher();
-        if (ProfileStore.isRetroArch(pkg)) {
+        if (!selected) {
+            // Not chosen in "Choose apps": no game polling, no profile.
+            stopRetroWatcher();
+            pushTarget(pkg, null);
+        } else if (ProfileStore.isRetroArch(pkg)) {
             if (newPackage) startRetroWatcher(pkg);
         } else if (observingDroidDeck) {
             // Keep this observer even if DroidDeck's frontend is briefly shown
@@ -228,12 +249,6 @@ public final class AppMonitorService extends AccessibilityService {
             pushTarget(pkg, gameId);
         }
 
-        if (!pkg.equals(getPackageName())) {
-            if (newPackage) profiles.recordRecentApp(pkg);
-            String appId = ProfileStore.appId(pkg);
-            profiles.observed(appId, pkg,
-                    profiles.isKnown(appId) ? null : appLabel(pkg), false);
-        }
     }
 
     private void startRetroWatcher(String pkg) {
@@ -273,7 +288,7 @@ public final class AppMonitorService extends AccessibilityService {
         activeGameId = gameId;
         pushTarget(pkg, gameId);
         if (status.loaded && status.idPart != null) {
-            profiles.observed(gameId, pkg, status.title, true);
+            profiles.recordGame(gameId, status.title);
         }
     }
 
@@ -316,7 +331,7 @@ public final class AppMonitorService extends AccessibilityService {
         // One existing FPS-mode operation, and only if the effective rate changes.
         pushTarget(pkg, gameId);
         if (gameId != null) {
-            profiles.observed(gameId, pkg, "Steam game " + state.steamGameId, true);
+            profiles.recordGame(gameId, null);
         }
     }
 
@@ -334,16 +349,6 @@ public final class AppMonitorService extends AccessibilityService {
             retroTask.cancel(false);
             retroTask = null;
         }
-    }
-
-    private String appLabel(String pkg) {
-        try {
-            PackageManager pm = getPackageManager();
-            ApplicationInfo info = pm.getApplicationInfo(pkg, 0);
-            CharSequence name = pm.getApplicationLabel(info);
-            if (name != null && name.length() > 0) return name.toString();
-        } catch (PackageManager.NameNotFoundException ignored) { }
-        return pkg;
     }
 
     private WindowTarget topScreenTarget() {

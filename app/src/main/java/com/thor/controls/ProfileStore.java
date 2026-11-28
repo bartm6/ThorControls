@@ -7,310 +7,260 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
-/** Locally stored app, RetroArch gameplay and content profiles. */
+/**
+ * All saved settings, in one SharedPreferences file.
+ *
+ * STABLE SCHEMA: future updates must keep these keys so settings carry over.
+ *   monitor.enabled          boolean  master switch
+ *   apps.selected            set      packages the user picked in "Choose apps"
+ *   hz.<profile>             int      60 or 120 (absent = manual / inherit)
+ *   screen.<profile>         int      SCREEN_BOTH or SCREEN_TOP_ONLY (absent = no change)
+ *   categories               set      category names
+ *   category.<package>       string   category of an app
+ *   games                    set      detected game profile ids
+ *   game.name.<profile>      string   title of a detected game
+ *
+ * Profile ids: app:<pkg> (the app / menu), play:<pkg> (emulator gameplay
+ * default) and game:<pkg>:<key> (one detected game).
+ */
 final class ProfileStore {
     static final String PREFS = "thor_controls_profiles";
-    private static final String SEEN = "seen";
-    private static final String MIGRATED = "migration.retroarch.v1";
-    private static final String MIGRATED_EMULATOR = "migration.generic-emulators.v2";
-    private static final long RECENT_UPDATE_MS = 10 * 60_000L;
-    private static final String RECENT_APPS = "recent.apps.v1";
-    private static final String CATEGORIES = "categories.v1";
-    private static final String CATEGORY_APP = "category.app.";
+
     static final String MONITOR_ENABLED = "monitor.enabled";
-    private static final String NAMES_MIGRATED = "steam.names.file.v1";
+    static final String SELECTED = "apps.selected";
+    private static final String HZ = "hz.";
+    private static final String SCREEN = "screen.";
+    private static final String CATEGORIES = "categories";
+    private static final String CATEGORY = "category.";
+    private static final String GAMES = "games";
+    private static final String GAME_NAME = "game.name.";
+
+    static final int SCREEN_KEEP = 0;
+    static final int SCREEN_BOTH = 1;
+    static final int SCREEN_TOP_ONLY = 2;
+
+    private static final int MAX_CATEGORY_LENGTH = 32;
+    private static final String DROIDDECK_STEAM = "game:com.droiddeck.launcher:steam-";
+
     private final Context context;
     private final SharedPreferences p;
 
     ProfileStore(Context context) {
         this.context = context.getApplicationContext();
         p = this.context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        migrateFakeRetroArchGames();
-        migrateFakeEmulatorTitles();
-        migrateSteamNames();
-    }
-
-    static String appId(String pkg) { return "app:" + pkg; }
-    static String gameId(String pkg, String gameKey) { return "game:" + pkg + ":" + gameKey; }
-    static String gameplayId(String pkg) { return "play:" + pkg; }
-    static boolean isRetroArch(String pkg) {
-        return pkg != null && (pkg.equals("com.retroarch") || pkg.startsWith("com.retroarch."));
-    }
-
-    static boolean hasSessionProfile(String pkg) {
-        return isRetroArch(pkg) || ActivityModeDetector.supports(pkg);
     }
 
     SharedPreferences preferences() { return p; }
 
+    // ------------------------------------------------------------- ids
+
+    static String appId(String pkg) { return "app:" + pkg; }
+    static String gameplayId(String pkg) { return "play:" + pkg; }
+    static String gameId(String pkg, String gameKey) { return "game:" + pkg + ":" + gameKey; }
+
+    static boolean isRetroArch(String pkg) {
+        return pkg != null && (pkg.equals("com.retroarch") || pkg.startsWith("com.retroarch."));
+    }
+
+    /** Emulators/launchers with a separate gameplay profile. */
+    static boolean hasSessionProfile(String pkg) {
+        return isRetroArch(pkg) || ActivityModeDetector.supports(pkg);
+    }
+
+    /** Package of a game:<pkg>:<key> id (package names never contain ':'). */
+    static String packageOfGame(String gameId) {
+        if (gameId == null || !gameId.startsWith("game:")) return null;
+        int end = gameId.indexOf(':', 5);
+        return end > 5 ? gameId.substring(5, end) : null;
+    }
+
+    // ---------------------------------------------------- master switch
+
     boolean enabled() { return p.getBoolean(MONITOR_ENABLED, true); }
 
-    void setEnabled(boolean enabled) {
-        if (enabled() != enabled) p.edit().putBoolean(MONITOR_ENABLED, enabled).commit();
+    void setEnabled(boolean enabled) { p.edit().putBoolean(MONITOR_ENABLED, enabled).apply(); }
+
+    // ---------------------------------------------------- selected apps
+
+    Set<String> selectedApps() {
+        return new HashSet<>(p.getStringSet(SELECTED, Collections.emptySet()));
     }
 
-    /** Memory-backed file cache is consulted before any game title lookup. */
-    private String storedName(String id, String fallback) {
-        if (!GameTitles.unresolved(fallback)) return fallback;
-        String prefix = gameId("com.droiddeck.launcher", "steam-");
-        if (!id.startsWith(prefix)) return fallback;
-        String local = SteamNameFile.get(context.getFilesDir(), id.substring(prefix.length()));
-        return GameTitles.unresolved(local) ? fallback : local;
+    boolean isSelected(String pkg) {
+        return pkg != null && p.getStringSet(SELECTED, Collections.emptySet()).contains(pkg);
     }
 
-    boolean isKnown(String id) {
-        return p.getStringSet(SEEN, Collections.emptySet()).contains(id);
+    void setSelectedApps(Set<String> packages) {
+        p.edit().putStringSet(SELECTED, new HashSet<>(packages)).apply();
     }
 
-    void observed(String id, String pkg, String label, boolean game) {
-        Set<String> previous = p.getStringSet(SEEN, Collections.emptySet());
-        boolean firstSeen = !previous.contains(id);
-        long now = System.currentTimeMillis();
-        if (!firstSeen && now - p.getLong("seen." + id, 0) < RECENT_UPDATE_MS) return;
-
-        SharedPreferences.Editor editor = p.edit().putLong("seen." + id, now);
-        if (firstSeen) {
-            Set<String> updated = new HashSet<>(previous);
-            updated.add(id);
-            editor.putStringSet(SEEN, updated)
-                    .putString("pkg." + id, pkg)
-                    .putString("name." + id, storedName(id, label == null ? pkg : label))
-                    .putBoolean("game." + id, game);
-        }
-        editor.apply();
-    }
-
-    /** Upgrade automatically generated Steam IDs to locally resolved titles.
-     * Never overwrite a custom/user title. */
-    void updateGameName(String id, String title) {
-        if (title == null || title.trim().isEmpty()) return;
-        String old = p.getString("name." + id, "");
-        if (!isKnown(id) || !GameTitles.unresolved(old)
-                || GameTitles.unresolved(title)) return;
-        p.edit().putString("name." + id, title.trim()).apply();
-        saveSteamName(id, title);
-    }
-
-    /** Custom/non-Steam titles can be named locally without changing their stable ID. */
-    void renameGame(String id, String title) {
-        if (!isKnown(id) || GameTitles.unresolved(title)) return;
-        p.edit().putString("name." + id, title.trim()).apply();
-        saveSteamName(id, title);
-    }
+    // ------------------------------------------------- rate and screen
 
     int rate(String id) {
-        int rate = p.getInt("hz." + id, 0);
-        return (rate == 60 || rate == 120) ? rate : 0;
+        int hz = p.getInt(HZ + id, 0);
+        return (hz == 60 || hz == 120) ? hz : 0;
     }
 
     void setRate(String id, int hz) {
         if (hz != 0 && hz != 60 && hz != 120) throw new IllegalArgumentException("Unsupported Hz");
-        if (hz == 0) p.edit().remove("hz." + id).commit();
-        else p.edit().putInt("hz." + id, hz).commit();
+        if (hz == 0) p.edit().remove(HZ + id).apply();
+        else p.edit().putInt(HZ + id, hz).apply();
     }
-
-    /** A game has priority over its emulator's gameplay default, then its app setting. */
-    int rateFor(String pkg, String activeGameId) {
-        if (activeGameId != null) {
-            int gameRate = rate(activeGameId);
-            if (gameRate != 0) return gameRate;
-            if (hasSessionProfile(pkg)) {
-                int gameplayRate = rate(gameplayId(pkg));
-                if (gameplayRate != 0) return gameplayRate;
-            }
-        }
-        return rate(appId(pkg));
-    }
-
-    // Lower-screen behaviour per profile (v1.0.13). 0 = no change / inherit.
-    static final int SCREEN_KEEP = 0;
-    static final int SCREEN_BOTH = 1;
-    static final int SCREEN_TOP_ONLY = 2;
 
     int screen(String id) {
-        int mode = p.getInt("screen." + id, SCREEN_KEEP);
+        int mode = p.getInt(SCREEN + id, SCREEN_KEEP);
         return (mode == SCREEN_BOTH || mode == SCREEN_TOP_ONLY) ? mode : SCREEN_KEEP;
     }
 
     void setScreen(String id, int mode) {
         if (mode != SCREEN_KEEP && mode != SCREEN_BOTH && mode != SCREEN_TOP_ONLY)
             throw new IllegalArgumentException("Unsupported screen mode");
-        if (mode == SCREEN_KEEP) p.edit().remove("screen." + id).commit();
-        else p.edit().putInt("screen." + id, mode).commit();
+        if (mode == SCREEN_KEEP) p.edit().remove(SCREEN + id).apply();
+        else p.edit().putInt(SCREEN + id, mode).apply();
     }
 
-    /** Same priority as rateFor: game, then emulator gameplay default, then the app. */
-    int screenFor(String pkg, String activeGameId) {
+    /** Effective rate: game, then emulator gameplay default, then the app. Unselected apps: 0. */
+    int rateFor(String pkg, String activeGameId) {
+        if (!isSelected(pkg)) return 0;
         if (activeGameId != null) {
-            int gameMode = screen(activeGameId);
-            if (gameMode != SCREEN_KEEP) return gameMode;
+            int game = rate(activeGameId);
+            if (game != 0) return game;
             if (hasSessionProfile(pkg)) {
-                int gameplayMode = screen(gameplayId(pkg));
-                if (gameplayMode != SCREEN_KEEP) return gameplayMode;
+                int gameplay = rate(gameplayId(pkg));
+                if (gameplay != 0) return gameplay;
+            }
+        }
+        return rate(appId(pkg));
+    }
+
+    /** Effective lower-screen mode, same priority as rateFor. Unselected apps: no change. */
+    int screenFor(String pkg, String activeGameId) {
+        if (!isSelected(pkg)) return SCREEN_KEEP;
+        if (activeGameId != null) {
+            int game = screen(activeGameId);
+            if (game != SCREEN_KEEP) return game;
+            if (hasSessionProfile(pkg)) {
+                int gameplay = screen(gameplayId(pkg));
+                if (gameplay != SCREEN_KEEP) return gameplay;
             }
         }
         return screen(appId(pkg));
     }
 
-    /** Update the four most recently foregrounded distinct apps, only on a real switch. */
-    void recordRecentApp(String pkg) {
-        String old = p.getString(RECENT_APPS, "");
-        String updated = AppCatalog.recordRecent(old, pkg);
-        if (!updated.equals(old)) p.edit().putString(RECENT_APPS, updated).apply();
+    // ------------------------------------------------------------ games
+
+    /** Remember a detected game of a selected app. A title never overwrites a user's name. */
+    void recordGame(String gameId, String title) {
+        String pkg = packageOfGame(gameId);
+        if (pkg == null || !isSelected(pkg)) return;
+        Set<String> games = p.getStringSet(GAMES, Collections.emptySet());
+        boolean known = games.contains(gameId);
+        String current = p.getString(GAME_NAME + gameId, null);
+        boolean betterName = !GameTitles.unresolved(title) && GameTitles.unresolved(current);
+        if (known && !betterName) return;
+        SharedPreferences.Editor edit = p.edit();
+        if (!known) {
+            Set<String> next = new HashSet<>(games);
+            next.add(gameId);
+            edit.putStringSet(GAMES, next);
+        }
+        if (title != null && (current == null || betterName))
+            edit.putString(GAME_NAME + gameId, title.trim());
+        edit.apply();
     }
 
-    String recentApps() { return p.getString(RECENT_APPS, ""); }
+    /** Detected games of one app, sorted by title. */
+    List<Profile> gamesOf(String pkg) {
+        List<Profile> result = new ArrayList<>();
+        for (String id : p.getStringSet(GAMES, Collections.emptySet())) {
+            if (pkg.equals(packageOfGame(id))) result.add(new Profile(id, pkg, gameName(id), true));
+        }
+        result.sort((a, b) -> GameTitles.display(a.name)
+                .compareToIgnoreCase(GameTitles.display(b.name)));
+        return result;
+    }
 
-    /** Categories are optional views; they never remove apps from All apps. */
+    String gameName(String id) {
+        String name = p.getString(GAME_NAME + id, null);
+        if (GameTitles.unresolved(name) && id.startsWith(DROIDDECK_STEAM)) {
+            String cached = SteamNameFile.get(context.getFilesDir(), id.substring(DROIDDECK_STEAM.length()));
+            if (!GameTitles.unresolved(cached)) return cached;
+        }
+        return name;
+    }
+
+    /** The user's own name for a game (also used for Steam lookups). */
+    void renameGame(String id, String title) {
+        if (GameTitles.unresolved(title)) return;
+        p.edit().putString(GAME_NAME + id, title.trim()).apply();
+        if (id.startsWith(DROIDDECK_STEAM))
+            SteamNameFile.put(context.getFilesDir(), id.substring(DROIDDECK_STEAM.length()), title);
+    }
+
+    // ------------------------------------------------------- categories
+
     List<String> categories() {
         List<String> names = new ArrayList<>(p.getStringSet(CATEGORIES, Collections.emptySet()));
         names.sort(String.CASE_INSENSITIVE_ORDER);
         return names;
     }
 
-    private static boolean validCategoryName(String name) {
-        return name != null && !name.isEmpty() && name.length() <= 32
-                && !name.equalsIgnoreCase("Apps") && !name.equalsIgnoreCase("All apps");
+    static boolean validCategoryName(String name) {
+        return name != null && !name.isEmpty() && name.length() <= MAX_CATEGORY_LENGTH
+                && !name.equalsIgnoreCase(MainActivity.MY_APPS);
     }
 
     boolean addCategory(String name) {
         String next = name == null ? "" : name.trim();
         if (!validCategoryName(next)) return false;
-        Set<String> categories = new HashSet<>(p.getStringSet(CATEGORIES, Collections.emptySet()));
-        for (String existing : categories)
-            if (existing.equalsIgnoreCase(next)) return false;
-        categories.add(next);
-        return p.edit().putStringSet(CATEGORIES, categories).commit();
+        Set<String> all = new HashSet<>(p.getStringSet(CATEGORIES, Collections.emptySet()));
+        for (String existing : all) if (existing.equalsIgnoreCase(next)) return false;
+        all.add(next);
+        p.edit().putStringSet(CATEGORIES, all).apply();
+        return true;
     }
 
-    /** Atomically rewrite the category name and all its existing assignments. */
+    /** Renames the category and moves every app in it, in one write. */
     boolean renameCategory(String previous, String name) {
         String next = name == null ? "" : name.trim();
         if (!validCategoryName(next)) return false;
-        Set<String> categories = new HashSet<>(p.getStringSet(CATEGORIES, Collections.emptySet()));
-        if (!categories.contains(previous)) return false;
-        for (String existing : categories)
+        Set<String> all = new HashSet<>(p.getStringSet(CATEGORIES, Collections.emptySet()));
+        if (!all.contains(previous)) return false;
+        for (String existing : all)
             if (!existing.equals(previous) && existing.equalsIgnoreCase(next)) return false;
         if (previous.equals(next)) return true;
-        categories.remove(previous);
-        categories.add(next);
-        SharedPreferences.Editor edit = p.edit().putStringSet(CATEGORIES, categories);
-        for (String key : p.getAll().keySet()) {
-            if (key.startsWith(CATEGORY_APP) && previous.equals(p.getString(key, "")))
+        all.remove(previous);
+        all.add(next);
+        SharedPreferences.Editor edit = p.edit().putStringSet(CATEGORIES, all);
+        for (String key : p.getAll().keySet())
+            if (key.startsWith(CATEGORY) && previous.equals(p.getString(key, "")))
                 edit.putString(key, next);
-        }
-        return edit.commit();
+        edit.apply();
+        return true;
     }
 
+    /** Deletes the category; its apps stay in My apps with their settings. */
     void removeCategory(String category) {
-        Set<String> categories = new HashSet<>(p.getStringSet(CATEGORIES, Collections.emptySet()));
-        if (!categories.remove(category)) return;
-        SharedPreferences.Editor edit = p.edit().putStringSet(CATEGORIES, categories);
-        for (String key : p.getAll().keySet()) {
-            if (key.startsWith(CATEGORY_APP) && category.equals(p.getString(key, "")))
+        Set<String> all = new HashSet<>(p.getStringSet(CATEGORIES, Collections.emptySet()));
+        if (!all.remove(category)) return;
+        SharedPreferences.Editor edit = p.edit().putStringSet(CATEGORIES, all);
+        for (String key : p.getAll().keySet())
+            if (key.startsWith(CATEGORY) && category.equals(p.getString(key, "")))
                 edit.remove(key);
-        }
-        edit.commit();
+        edit.apply();
     }
 
-    /** Empty category means unassigned, but the app remains in All apps. */
+    /** "" = no category. */
     String categoryFor(String pkg) {
-        String category = p.getString(CATEGORY_APP + pkg, "");
-        return p.getStringSet(CATEGORIES, Collections.emptySet()).contains(category)
-                ? category : "";
+        String category = p.getString(CATEGORY + pkg, "");
+        return p.getStringSet(CATEGORIES, Collections.emptySet()).contains(category) ? category : "";
     }
 
     void setCategory(String pkg, String category) {
-        if (category == null || category.isEmpty()) {
-            p.edit().remove(CATEGORY_APP + pkg).commit();
-        } else if (p.getStringSet(CATEGORIES, Collections.emptySet()).contains(category)) {
-            p.edit().putString(CATEGORY_APP + pkg, category).commit();
-        }
+        if (category == null || category.isEmpty()) p.edit().remove(CATEGORY + pkg).apply();
+        else if (p.getStringSet(CATEGORIES, Collections.emptySet()).contains(category))
+            p.edit().putString(CATEGORY + pkg, category).apply();
     }
-
-    private void saveSteamName(String profileId, String title) {
-        String prefix = gameId("com.droiddeck.launcher", "steam-");
-        if (profileId.startsWith(prefix)) {
-            SteamNameFile.put(context.getFilesDir(), profileId.substring(prefix.length()), title);
-        }
-    }
-
-    /** Existing Steam names in preferences are copied to the text file once. */
-    private void migrateSteamNames() {
-        if (p.getBoolean(NAMES_MIGRATED, false)) return;
-        java.util.Map<String, String> existing = new java.util.HashMap<>();
-        String prefix = gameId("com.droiddeck.launcher", "steam-");
-        for (String id : p.getStringSet(SEEN, Collections.emptySet())) {
-            if (!id.startsWith(prefix)) continue;
-            String name = p.getString("name." + id, "");
-            if (!GameTitles.unresolved(name))
-                existing.put(id.substring(prefix.length()), name);
-        }
-        if (SteamNameFile.putAll(context.getFilesDir(), existing))
-            p.edit().putBoolean(NAMES_MIGRATED, true).apply();
-    }
-
-    List<Profile> all() {
-        List<Profile> result = new ArrayList<>();
-        for (String id : p.getStringSet(SEEN, Collections.emptySet())) {
-            String pkg = p.getString("pkg." + id, "");
-            if (pkg.isEmpty()) continue;
-            result.add(new Profile(id, pkg, storedName(id, p.getString("name." + id, pkg)),
-                    p.getBoolean("game." + id, false), p.getLong("seen." + id, 0), rate(id)));
-        }
-        result.sort((a, b) -> Long.compare(b.lastSeen, a.lastSeen));
-        return result;
-    }
-
-    /** Remove v1.3's spurious 'RetroArch aarch64 game title' profile.
-     * Keep its selected Hz as the new gameplay default where possible. */
-    private void migrateFakeRetroArchGames() {
-        if (p.getBoolean(MIGRATED, false)) return;
-        Set<String> old = p.getStringSet(SEEN, Collections.emptySet());
-        Set<String> updated = new HashSet<>(old);
-        SharedPreferences.Editor edit = p.edit();
-        for (String id : old) {
-            String pkg = p.getString("pkg." + id, "");
-            if (!isRetroArch(pkg) || !id.startsWith("game:")) continue;
-            String name = p.getString("name." + id, "").toLowerCase(Locale.ROOT).trim();
-            if (!name.matches("retroarch(?: aarch64| 64| 32)? game title")) continue;
-            String gameplayId = gameplayId(pkg);
-            if (!p.contains("hz." + gameplayId) && p.contains("hz." + id)) {
-                edit.putInt("hz." + gameplayId, p.getInt("hz." + id, 0));
-            }
-            updated.remove(id);
-            edit.remove("pkg." + id).remove("name." + id)
-                    .remove("game." + id).remove("seen." + id).remove("hz." + id);
-        }
-        if (!updated.equals(old)) edit.putStringSet(SEEN, updated);
-        edit.putBoolean(MIGRATED, true).apply();
-    }
-    /** Remove only demonstrably fake legacy game-title entries. Preserve user
-     * choices as a gameplay default rather than throwing them away. */
-    private void migrateFakeEmulatorTitles() {
-        if (p.getBoolean(MIGRATED_EMULATOR, false)) return;
-        Set<String> old = p.getStringSet(SEEN, Collections.emptySet());
-        Set<String> updated = new HashSet<>(old);
-        SharedPreferences.Editor edit = p.edit();
-        for (String id : old) {
-            if (!id.startsWith("game:")) continue;
-            String pkg = p.getString("pkg." + id, "");
-            if (!hasSessionProfile(pkg)) continue;
-            String name = p.getString("name." + id, "").toLowerCase(Locale.ROOT).trim();
-            if (!(name.endsWith(" game title") || name.equals("emulationactivity")
-                    || name.equals("emulatoractivity") || name.equals("game activity"))) continue;
-            String fallback = gameplayId(pkg);
-            if (!p.contains("hz." + fallback) && p.contains("hz." + id))
-                edit.putInt("hz." + fallback, p.getInt("hz." + id, 0));
-            updated.remove(id);
-            edit.remove("pkg." + id).remove("name." + id)
-                    .remove("game." + id).remove("seen." + id).remove("hz." + id);
-        }
-        if (!updated.equals(old)) edit.putStringSet(SEEN, updated);
-        edit.putBoolean(MIGRATED_EMULATOR, true).apply();
-    }
-
 }

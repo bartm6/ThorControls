@@ -7,92 +7,135 @@ import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.InputType;
+import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.accessibility.AccessibilityManager;
+import android.widget.AbsListView;
+import android.widget.AdapterView;
+import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
-import android.text.InputType;
-import android.widget.ImageView;
-import android.widget.PopupMenu;
 import android.widget.ImageButton;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.ListView;
+import android.widget.PopupMenu;
 import android.widget.Switch;
-import android.view.ViewParent;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.List;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.Comparator;
-import java.util.HashSet;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.Set;
-import java.util.Locale;
 
-/** Minimal dashboard. Privileged permission setup runs only on explicit user action. */
+/**
+ * Main screen: a fixed top bar, then one recycling list with the permissions
+ * panel, My apps (the apps chosen in the picker) and the user's categories.
+ * Cards are built only when scrolled into view and cached; a change rebuilds
+ * only the card it belongs to.
+ */
 public final class MainActivity extends Activity {
+    static final String MY_APPS = "My apps";
     private static final int EXPORT_SETTINGS = 4701;
     private static final int IMPORT_SETTINGS = 4702;
-    private static final int BG = Color.rgb(16, 20, 27);
-    private static final int CARD = Color.rgb(28, 35, 45);
-    private static final int MUTED = Color.rgb(153, 167, 184);
-    private static final int ACCENT = Color.rgb(133, 187, 255);
-    private static final int SUCCESS = Color.rgb(87, 207, 145);
-    private static final int WHITE = Color.rgb(242, 246, 251);
-    private static final int DIVIDER = Color.rgb(49, 60, 73);
-    private static final int DANGER = Color.rgb(240, 92, 107);
 
     private ProfileStore profiles;
     private AppUpdater updater;
-    private LinearLayout content;
-    private ScrollView scroll;
+    private Ui ui;
+    private IconCache icons;
+    private Switch power;
+    private LinearLayout permissionsPanel;
+    private final RowAdapter adapter = new RowAdapter();
+    private final List<Row> rows = new ArrayList<>();
+    /** Built card rows by row key; dropped when one of their apps changes. */
+    private final Map<String, CachedRow> cardCache = new HashMap<>();
+
+    private static final class CachedRow {
+        final View view;
+        final List<String> packages = new ArrayList<>();
+
+        CachedRow(View view, List<Profile> apps) {
+            this.view = view;
+            for (Profile app : apps) packages.add(app.packageName);
+        }
+    }
+    /** App names by package; null value = not installed. */
+    private final Map<String, String> labels = new HashMap<>();
+    private final Set<String> expandedGames = new HashSet<>();
+    private final Set<String> collapsedGroups = new HashSet<>();
+
     private boolean showManualPermissionFallback;
     private String permissionSetupResult;
     private Boolean permissionsExpanded;
     private boolean previousPermissionsComplete;
-    private final Set<String> expandedGames = new HashSet<>();
-    private final Set<String> collapsedCategories = new HashSet<>();
-    private boolean allAppsExpanded;
-    private final Map<String, View> profileViews = new HashMap<>();
     private final Set<String> queuedTitles = new HashSet<>();
     private ExecutorService titleExecutor;
+
+    // ------------------------------------------------------------ lifecycle
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         profiles = new ProfileStore(this);
         updater = new AppUpdater(this);
-        getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(BG);
-        scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-        scroll.setBackgroundColor(BG);
-        content = new LinearLayout(this);
-        content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(18), dp(28), dp(18), dp(28));
-        scroll.addView(content);
-        setContentView(scroll);
+        ui = new Ui(this);
+        icons = new IconCache(this, ui.dp(40));
+        getWindow().setStatusBarColor(Ui.BG);
+        getWindow().setNavigationBarColor(Ui.BG);
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Ui.BG);
+        root.addView(buildTopBar());
+
+        ListView list = new ListView(this);
+        list.setDivider(null);
+        list.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        list.setCacheColorHint(Color.TRANSPARENT);
+        list.setItemsCanFocus(true);
+        list.setClipToPadding(false);
+        list.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
+        list.setPadding(ui.dp(18), 0, ui.dp(18), ui.dp(28));
+        permissionsPanel = new LinearLayout(this);
+        permissionsPanel.setOrientation(LinearLayout.VERTICAL);
+        list.addHeaderView(permissionsPanel, null, false);
+        list.setAdapter(adapter);
+        root.addView(list, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        setContentView(root);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
-        draw(false);
+        // Apps may have been installed, renamed or removed meanwhile.
+        labels.clear();
+        cardCache.clear();
+        showPower(profiles.enabled());
+        drawPermissions();
+        rebuildRows();
         updater.onResume();
     }
 
+    @Override
+    protected void onDestroy() {
+        if (titleExecutor != null) titleExecutor.shutdownNow();
+        icons.shutdown();
+        super.onDestroy();
+    }
 
     @Override
     @SuppressWarnings("deprecation")
@@ -106,257 +149,486 @@ public final class MainActivity extends Activity {
             } else if (requestCode == IMPORT_SETTINGS) {
                 new AlertDialog.Builder(this)
                         .setTitle("Restore settings?")
-                        .setMessage("Replace this installation's saved profiles, categories, "
-                                + "rates and switches with those from the selected backup?")
+                        .setMessage("Replace all apps, categories, rates and screen settings "
+                                + "with the ones in this backup?")
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton("Restore", (dialog, which) -> {
                             try {
                                 SettingsBackup.restoreFrom(this, data.getData());
                                 profiles = new ProfileStore(this);
-                                draw(true);
+                                showPower(profiles.enabled());
+                                refresh(null);
                                 Toast.makeText(this, "Settings restored", Toast.LENGTH_LONG).show();
                             } catch (Exception e) {
-                                new AlertDialog.Builder(this).setTitle("Restore failed")
-                                        .setMessage(e.getMessage()).setPositiveButton("OK", null)
-                                        .show();
+                                showError("Restore failed", e);
                             }
                         }).show();
             }
         } catch (Exception e) {
-            new AlertDialog.Builder(this).setTitle("Backup failed")
-                    .setMessage(e.getMessage()).setPositiveButton("OK", null).show();
+            showError("Backup failed", e);
         }
     }
 
-    private void draw(boolean keepScroll) {
-        int previousScroll = keepScroll ? scroll.getScrollY() : 0;
-        content.removeAllViews();
-        profileViews.clear();
-        LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.HORIZONTAL);
-        header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(0, 0, 0, dp(14));
-        TextView title = text(getString(R.string.app_name), 22, WHITE, true);
-        header.addView(title, new LinearLayout.LayoutParams(0,
-                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        Switch power = new Switch(this);
-        power.setContentDescription("Automatic FPS switching");
-        power.setText(profiles.enabled() ? "On" : "Off");
-        power.setTextColor(profiles.enabled() ? SUCCESS : MUTED);
-        power.setTextSize(14);
-        power.setChecked(profiles.enabled());
-        power.setOnCheckedChangeListener((button, enabled) -> {
-            profiles.setEnabled(enabled);
-            draw(true);
-        });
-        TextView version = text("Current version: " + installedVersionName(), 12, MUTED, false);
+    private void showError(String title, Exception e) {
+        new AlertDialog.Builder(this).setTitle(title).setMessage(e.getMessage())
+                .setPositiveButton("OK", null).show();
+    }
+
+    // ------------------------------------------------------------ top bar
+
+    private View buildTopBar() {
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(ui.dp(18), ui.dp(24), ui.dp(18), ui.dp(12));
+        bar.addView(ui.text(getString(R.string.app_name), 22, Ui.WHITE, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView version = ui.text("Current version: " + installedVersionName(), 12, Ui.MUTED, false);
         version.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        TextView update = text("↻", 25, ACCENT, false);
+        bar.addView(version);
+
+        TextView update = ui.text("↻", 25, Ui.ACCENT, false);
         update.setGravity(Gravity.CENTER);
-        update.setMinWidth(dp(44));
-        update.setMinHeight(dp(44));
-        update.setContentDescription("Check for updates");
+        update.setMinWidth(ui.dp(44));
+        update.setMinHeight(ui.dp(44));
+        update.setContentDescription("Check for updates (long-press: backup or restore)");
         update.setOnClickListener(v -> updater.checkForUpdates());
         update.setOnLongClickListener(v -> {
             PopupMenu menu = new PopupMenu(this, update);
-            menu.getMenu().add("Backup settings");
-            menu.getMenu().add("Restore settings");
+            menu.getMenu().add(0, 1, 0, "Backup settings");
+            menu.getMenu().add(0, 2, 1, "Restore settings");
             menu.setOnMenuItemClickListener(item -> {
-                if ("Backup settings".contentEquals(item.getTitle())) {
-                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-                    intent.setType("application/json");
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                Intent intent = new Intent(item.getItemId() == 1
+                        ? Intent.ACTION_CREATE_DOCUMENT : Intent.ACTION_OPEN_DOCUMENT);
+                intent.setType("application/json");
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                if (item.getItemId() == 1)
                     intent.putExtra(Intent.EXTRA_TITLE, "ThorControls-backup.json");
-                    startActivityForResult(intent, EXPORT_SETTINGS);
-                } else {
-                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    intent.setType("application/json");
-                    intent.addCategory(Intent.CATEGORY_OPENABLE);
-                    startActivityForResult(intent, IMPORT_SETTINGS);
-                }
+                startActivityForResult(intent, item.getItemId() == 1 ? EXPORT_SETTINGS : IMPORT_SETTINGS);
                 return true;
             });
             menu.show();
             return true;
         });
-        header.addView(version);
-        header.addView(update);
-        header.addView(power);
-        content.addView(header);
+        bar.addView(update);
 
-        List<Profile> observed = profiles.all();
-        drawPermissions();
-        List<Profile> recent = AppCatalog.recent(observed, profiles.recentApps());
-        if (!recent.isEmpty()) {
-            section("RECENTLY USED");
-            LinearLayout shortcuts = card();
-            if (twoColumns()) {
-                for (int i = 0; i < recent.size(); i += 2) {
-                    LinearLayout row = new LinearLayout(this);
-                    row.setOrientation(LinearLayout.HORIZONTAL);
-                    for (int j = 0; j < 2; j++) {
-                        LinearLayout cell = new LinearLayout(this);
-                        cell.setOrientation(LinearLayout.VERTICAL);
-                        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
-                                ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                        if (j == 1) lp.leftMargin = dp(16);
-                        row.addView(cell, lp);
-                        if (i + j < recent.size()) addRecentShortcut(cell, recent.get(i + j));
-                    }
-                    shortcuts.addView(row);
-                }
-            } else {
-                for (Profile profile : recent) addRecentShortcut(shortcuts, profile);
-            }
-            content.addView(shortcuts);
-        }
-
-        // All apps is a complete view; categories are optional, additional views.
-        List<String> categories = profiles.categories();
-        List<Profile> apps = new ArrayList<>();
-        Map<String, List<Profile>> gameGroups = new HashMap<>();
-        for (Profile profile : observed) {
-            if (profile.game) {
-                gameGroups.computeIfAbsent(profile.packageName, ignored -> new ArrayList<>())
-                        .add(profile);
-            } else {
-                apps.add(profile);
-            }
-        }
-        apps.sort(Comparator.comparing((Profile p) -> p.name,
-                String.CASE_INSENSITIVE_ORDER).thenComparing(p -> p.packageName));
-        for (List<Profile> games : gameGroups.values())
-            games.sort(Comparator.comparing((Profile p) -> GameTitles.display(p.name),
-                    String.CASE_INSENSITIVE_ORDER).thenComparing(p -> p.id));
-
-        drawAppGroup("All apps", "", apps, gameGroups);
-        for (String category : categories) {
-            List<Profile> assigned = new ArrayList<>();
-            for (Profile profile : apps) {
-                if (category.equals(profiles.categoryFor(profile.packageName)))
-                    assigned.add(profile);
-            }
-            drawAppGroup(category, category, assigned, gameGroups);
-        }
-        if (keepScroll) scroll.post(() -> scroll.scrollTo(0, previousScroll));
-    }
-
-    /** Recent apps are shortcuts, not duplicate profile editors. */
-    private void addRecentShortcut(LinearLayout container, Profile profile) {
-        LinearLayout item = new LinearLayout(this);
-        item.setOrientation(LinearLayout.HORIZONTAL);
-        item.setGravity(Gravity.CENTER_VERTICAL);
-        ImageView icon = appIcon(profile.packageName);
-        if (icon.getDrawable() != null) {
-            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(27), dp(27));
-            ip.rightMargin = dp(12);
-            item.addView(icon, ip);
-        }
-        TextView title = text(profile.name, 14, WHITE, false);
-        title.setSingleLine(true);
-        title.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        item.addView(title, new LinearLayout.LayoutParams(0, dp(46), 1));
-        title.setGravity(Gravity.CENTER_VERTICAL);
-        item.addView(text("›", 20, MUTED, false));
-        container.addView(item);
-        item.setOnClickListener(v -> {
-            allAppsExpanded = true;
-            draw(false);
-            View target = profileViews.get(profile.id);
-            if (target != null) scroll.post(() -> scroll.smoothScrollTo(0,
-                    descendantTop(target)));
+        power = new Switch(this);
+        power.setContentDescription("Automatic switching");
+        power.setTextSize(14);
+        power.setOnCheckedChangeListener((button, enabled) -> {
+            if (profiles.enabled() != enabled) profiles.setEnabled(enabled);
+            showPower(enabled);
         });
+        bar.addView(power);
+        return bar;
     }
 
-    private void drawAppGroup(String name, String category, List<Profile> apps,
-                              Map<String, List<Profile>> games) {
-        boolean allApps = category.isEmpty();
-        boolean expanded = allApps ? allAppsExpanded : !collapsedCategories.contains(category);
+    private void showPower(boolean enabled) {
+        if (power.isChecked() != enabled) power.setChecked(enabled);
+        power.setText(enabled ? "On" : "Off");
+        power.setTextColor(enabled ? Ui.SUCCESS : Ui.MUTED);
+    }
+
+    // ------------------------------------------------------------ list model
+
+    private static final int ROW_GROUP = 0;
+    private static final int ROW_CARDS = 1;
+    private static final int ROW_EMPTY = 2;
+
+    private static final class Row {
+        final int type;
+        final String key;
+        final String group;          // "" = My apps, otherwise a category
+        final List<Profile> apps;    // ROW_CARDS: one or two apps
+        final String message;        // ROW_EMPTY
+
+        Row(int type, String key, String group, List<Profile> apps, String message) {
+            this.type = type;
+            this.key = key;
+            this.group = group;
+            this.apps = apps;
+            this.message = message;
+        }
+    }
+
+    /** Chosen apps that are installed, sorted by name. */
+    private List<Profile> chosenApps() {
+        PackageManager pm = getPackageManager();
+        List<Profile> apps = new ArrayList<>();
+        for (String pkg : profiles.selectedApps()) {
+            if (!labels.containsKey(pkg)) labels.put(pkg, AppCatalog.labelOrNull(pm, pkg));
+            String label = labels.get(pkg);
+            if (label != null) apps.add(new Profile(ProfileStore.appId(pkg), pkg, label, false));
+        }
+        apps.sort((a, b) -> {
+            int byName = a.name.compareToIgnoreCase(b.name);
+            return byName != 0 ? byName : a.packageName.compareTo(b.packageName);
+        });
+        return apps;
+    }
+
+    private void rebuildRows() {
+        rows.clear();
+        List<Profile> apps = chosenApps();
+        addGroup("", apps, apps.isEmpty()
+                ? "No apps yet. Tap Choose apps to pick the apps and games to control."
+                : null);
+        for (String category : profiles.categories()) {
+            List<Profile> assigned = new ArrayList<>();
+            for (Profile app : apps)
+                if (category.equals(profiles.categoryFor(app.packageName))) assigned.add(app);
+            addGroup(category, assigned, assigned.isEmpty()
+                    ? "Use the category button on an app's card to add it here." : null);
+        }
+        adapter.notifyDataSetChanged();
+    }
+
+    private void addGroup(String group, List<Profile> apps, String emptyMessage) {
+        rows.add(new Row(ROW_GROUP, "group:" + group, group, null, null));
+        if (collapsedGroups.contains(group)) return;
+        if (emptyMessage != null) {
+            rows.add(new Row(ROW_EMPTY, "empty:" + group, group, null, emptyMessage));
+            return;
+        }
+        int perRow = twoColumns() ? 2 : 1;
+        for (int i = 0; i < apps.size(); i += perRow) {
+            List<Profile> slice = new ArrayList<>(apps.subList(i, Math.min(i + perRow, apps.size())));
+            StringBuilder key = new StringBuilder("cards:");
+            for (Profile p : slice) key.append(p.packageName).append('|');
+            key.append("in:").append(group);
+            rows.add(new Row(ROW_CARDS, key.toString(), group, slice, null));
+        }
+    }
+
+    /** Something about an app changed (null = everything): rebuild only what shows it. */
+    private void refresh(String pkg) {
+        if (pkg == null) cardCache.clear();
+        else cardCache.values().removeIf(row -> row.packages.contains(pkg));
+        rebuildRows();
+    }
+
+    private boolean twoColumns() {
+        return getResources().getConfiguration().screenWidthDp >= 640;
+    }
+
+    private final class RowAdapter extends BaseAdapter {
+        @Override public int getCount() { return rows.size(); }
+        @Override public Object getItem(int position) { return rows.get(position); }
+        @Override public long getItemId(int position) { return rows.get(position).key.hashCode(); }
+        @Override public boolean hasStableIds() { return false; }
+        @Override public boolean areAllItemsEnabled() { return false; }
+        @Override public boolean isEnabled(int position) { return false; }
+        @Override public int getViewTypeCount() { return 1; }
+        // Rows are cached by this activity, not recycled by the ListView.
+        @Override public int getItemViewType(int position) { return AdapterView.ITEM_VIEW_TYPE_IGNORE; }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            Row row = rows.get(position);
+            if (row.type == ROW_GROUP) return groupHeading(row.group);
+            if (row.type == ROW_EMPTY) return emptyRow(row);
+            CachedRow cached = cardCache.get(row.key);
+            if (cached == null) {
+                cached = new CachedRow(cardRow(row.apps), row.apps);
+                cardCache.put(row.key, cached);
+            }
+            return cached.view;
+        }
+    }
+
+    // ------------------------------------------------------------ list rows
+
+    private View groupHeading(String group) {
+        boolean myApps = group.isEmpty();
+        String name = myApps ? MY_APPS : group;
+        boolean expanded = !collapsedGroups.contains(group);
         LinearLayout heading = new LinearLayout(this);
         heading.setOrientation(LinearLayout.HORIZONTAL);
         heading.setGravity(Gravity.CENTER_VERTICAL);
-        heading.setPadding(dp(2), dp(9), dp(2), dp(2));
+        heading.setPadding(ui.dp(2), ui.dp(16), ui.dp(2), ui.dp(2));
+        heading.setLayoutParams(new AbsListView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView arrow = text(expanded ? "▾" : "▸", 17, MUTED, false);
+        TextView arrow = ui.text(expanded ? "▾" : "▸", 17, Ui.MUTED, false);
         arrow.setGravity(Gravity.CENTER_VERTICAL);
-        arrow.setMinWidth(dp(28));
-        arrow.setMinHeight(dp(36));
+        arrow.setMinWidth(ui.dp(28));
+        arrow.setMinHeight(ui.dp(40));
         arrow.setContentDescription((expanded ? "Collapse " : "Expand ") + name);
-        arrow.setOnClickListener(v -> toggleGroup(category));
+        arrow.setOnClickListener(v -> toggleGroup(group));
         heading.addView(arrow);
 
-        TextView title = text(name.toUpperCase(Locale.ROOT), 12, WHITE, true);
+        TextView title = ui.text(name.toUpperCase(Locale.ROOT), 12, Ui.WHITE, true);
         title.setLetterSpacing(0.09f);
         title.setGravity(Gravity.CENTER_VERTICAL);
-        title.setMinHeight(dp(36));
+        title.setMinHeight(ui.dp(40));
+        title.setContentDescription(myApps ? "Expand or collapse My apps" : "Rename " + name);
         title.setOnClickListener(v -> {
-            if (allApps) toggleGroup(category);
-            else showRenameMenu(category, title);
+            if (myApps) toggleGroup(group);
+            else showRenameMenu(group, title);
         });
-        title.setContentDescription(allApps ? "Expand or collapse All apps" : "Rename " + name);
         heading.addView(title, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        if (allApps) {
-            TextView add = text("+", 22, ACCENT, false);
+        if (myApps) {
+            TextView choose = ui.chip("Choose apps", false, Ui.ACCENT, 12, 9);
+            choose.setTextColor(Ui.ACCENT);
+            choose.setPadding(ui.dp(12), ui.dp(9), ui.dp(12), ui.dp(9));
+            choose.setOnClickListener(v -> openPicker());
+            heading.addView(choose);
+            TextView add = ui.text("+", 22, Ui.ACCENT, false);
             add.setGravity(Gravity.CENTER);
-            add.setMinWidth(dp(40));
-            add.setMinHeight(dp(40));
-            add.setContentDescription("Add category");
+            add.setMinWidth(ui.dp(44));
+            add.setMinHeight(ui.dp(40));
+            add.setContentDescription("New category");
             add.setOnClickListener(v -> editCategory(null, null));
             heading.addView(add);
         } else {
             ImageButton delete = new ImageButton(this);
             delete.setImageResource(android.R.drawable.ic_menu_delete);
-            delete.setColorFilter(DANGER);
+            delete.setColorFilter(Ui.DANGER);
             delete.setBackgroundColor(Color.TRANSPARENT);
-            delete.setPadding(dp(10), dp(10), dp(10), dp(10));
-            delete.setMinimumWidth(dp(40));
-            delete.setMinimumHeight(dp(40));
+            delete.setPadding(ui.dp(10), ui.dp(10), ui.dp(10), ui.dp(10));
             delete.setContentDescription("Delete category " + name);
-            delete.setOnClickListener(v -> confirmRemoveCategory(category));
-            heading.addView(delete, new LinearLayout.LayoutParams(dp(40), dp(40)));
+            delete.setOnClickListener(v -> confirmRemoveCategory(group));
+            heading.addView(delete, new LinearLayout.LayoutParams(ui.dp(40), ui.dp(40)));
         }
-        content.addView(heading);
-        if (!expanded) return;
+        return heading;
+    }
 
-        if (apps.isEmpty()) {
-            TextView empty = mutedLine(allApps
-                    ? "Apps appear after they have been opened."
-                    : "Tap + on an app in All apps to add it here.");
-            empty.setPadding(dp(28), dp(6), 0, dp(9));
-            content.addView(empty);
-            return;
+    private View emptyRow(Row row) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(ui.dp(28), ui.dp(6), 0, ui.dp(10));
+        box.setLayoutParams(new AbsListView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(ui.text(row.message, 13, Ui.MUTED, false));
+        if (row.group.isEmpty()) {
+            Button choose = ui.action("Choose apps");
+            choose.setOnClickListener(v -> openPicker());
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = ui.dp(10);
+            box.addView(choose, lp);
         }
-        if (twoColumns()) {
-            for (int i = 0; i < apps.size(); i += 2) {
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                for (int column = 0; column < 2; column++) {
-                    int index = i + column;
-                    LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
-                            0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                    if (column == 1) cp.leftMargin = dp(10);
-                    if (index < apps.size()) {
-                        Profile profile = apps.get(index);
-                        row.addView(buildProfile(profile, games.getOrDefault(
-                                profile.packageName, Collections.emptyList())), cp);
-                    } else row.addView(new View(this), cp);
+        return box;
+    }
+
+    private View cardRow(List<Profile> apps) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, ui.dp(9), 0, 0);
+        row.setLayoutParams(new AbsListView.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        int columns = twoColumns() ? 2 : 1;
+        for (int i = 0; i < columns; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            if (i > 0) lp.leftMargin = ui.dp(10);
+            row.addView(i < apps.size() ? appCard(apps.get(i)) : new View(this), lp);
+        }
+        return row;
+    }
+
+    private void toggleGroup(String group) {
+        if (!collapsedGroups.add(group)) collapsedGroups.remove(group);
+        rebuildRows();
+    }
+
+    private void openPicker() {
+        AppPicker.show(this, profiles, icons, () -> refresh(null));
+    }
+
+    // ------------------------------------------------------------ app card
+
+    private View appCard(Profile app) {
+        String pkg = app.packageName;
+        LinearLayout card = ui.card();
+
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        ImageView icon = new ImageView(this);
+        icons.load(icon, pkg);
+        LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38));
+        ip.rightMargin = ui.dp(12);
+        top.addView(icon, ip);
+        TextView name = ui.text(app.name, 16, Ui.WHITE, true);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
+        top.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        String category = profiles.categoryFor(pkg);
+        TextView selector = ui.text(category.isEmpty() ? "+" : category + " ▾",
+                category.isEmpty() ? 22 : 12, Ui.ACCENT, true);
+        selector.setMaxLines(1);
+        selector.setEllipsize(TextUtils.TruncateAt.END);
+        selector.setGravity(Gravity.CENTER);
+        selector.setPadding(ui.dp(7), 0, ui.dp(7), 0);
+        selector.setMinHeight(ui.dp(40));
+        selector.setMinWidth(ui.dp(40));
+        selector.setMaxWidth(ui.dp(110));
+        if (!category.isEmpty()) selector.setBackground(ui.rounded(Ui.DIVIDER, 9, 0));
+        selector.setContentDescription((category.isEmpty() ? "Add " : "Change ")
+                + "category for " + app.name);
+        selector.setOnClickListener(v -> showCategoryMenu(pkg, selector));
+        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sp.leftMargin = ui.dp(8);
+        top.addView(selector, sp);
+        card.addView(top);
+
+        boolean droidDeck = ActivityModeDetector.isDroidDeck(pkg);
+        boolean session = ProfileStore.hasSessionProfile(pkg);
+        if (session) caption(card, droidDeck ? "FRONTEND / STEAM MENU" : "MENU / LIBRARY");
+        rateChoices(card, pkg, app.id, "Manual");
+        screenChoices(card, pkg, app.id, "No change");
+        if (session) {
+            String gameplay = ProfileStore.gameplayId(pkg);
+            caption(card, droidDeck ? "STEAM GAMEPLAY (DEFAULT)" : "GAMEPLAY (ALL GAMES)");
+            rateChoices(card, pkg, gameplay, "Menu rate");
+            screenChoices(card, pkg, gameplay, "Menu setting");
+        }
+
+        List<Profile> games = profiles.gamesOf(pkg);
+        if (!games.isEmpty()) {
+            boolean open = expandedGames.contains(pkg);
+            TextView toggle = ui.text((open ? "▾  " : "▸  ") + "Individual games ("
+                    + games.size() + ")", 14, Ui.ACCENT, true);
+            toggle.setPadding(0, ui.dp(16), 0, ui.dp(8));
+            toggle.setOnClickListener(v -> {
+                if (!expandedGames.add(pkg)) expandedGames.remove(pkg);
+                refresh(pkg);
+            });
+            card.addView(toggle);
+            if (open) {
+                String inherit = session ? "Gameplay default" : "App default";
+                for (Profile game : games) {
+                    TextView title = ui.text(GameTitles.display(game.name), 13, Ui.MUTED, true);
+                    title.setPadding(0, ui.dp(14), 0, 0);
+                    title.setOnClickListener(v -> renameGame(game));
+                    card.addView(title);
+                    if (GameTitles.unresolved(game.name) && isSteamGame(game)) {
+                        Button find = ui.action("Find name");
+                        find.setOnClickListener(v -> lookupTitle(game, find));
+                        card.addView(find);
+                    }
+                    rateChoices(card, pkg, game.id, inherit);
+                    screenChoices(card, pkg, game.id, inherit);
                 }
-                content.addView(row);
             }
-        } else {
-            for (Profile profile : apps)
-                content.addView(buildProfile(profile, games.getOrDefault(
-                        profile.packageName, Collections.emptyList())));
         }
+        return card;
     }
 
-    private void toggleGroup(String category) {
-        if (category.isEmpty()) allAppsExpanded = !allAppsExpanded;
-        else if (!collapsedCategories.add(category)) collapsedCategories.remove(category);
-        draw(true);
+    private void caption(LinearLayout card, String label) {
+        TextView caption = ui.text(label, 11, Ui.MUTED, true);
+        caption.setPadding(0, ui.dp(14), 0, 0);
+        card.addView(caption);
     }
+
+    private void rateChoices(LinearLayout card, String pkg, String id, String inheritLabel) {
+        LinearLayout row = new LinearLayout(this);
+        row.setPadding(0, ui.dp(8), 0, 0);
+        String[] labels = { inheritLabel, "60 Hz", "120 Hz" };
+        int[] values = { 0, 60, 120 };
+        int current = profiles.rate(id);
+        for (int i = 0; i < values.length; i++) {
+            int hz = values[i];
+            TextView chip = ui.chip(labels[i], current == hz, Ui.ACCENT, 12, 12);
+            chip.setContentDescription("Refresh rate: " + labels[i]);
+            chip.setOnClickListener(v -> {
+                profiles.setRate(id, hz);
+                if (hz != 0 && !Settings.System.canWrite(this))
+                    Toast.makeText(this, "First grant Modify system settings", Toast.LENGTH_LONG).show();
+                refresh(pkg);
+            });
+            row.addView(chip, weighted(i));
+        }
+        card.addView(row);
+    }
+
+    /** Lower screen on/off when this app or game opens. */
+    private void screenChoices(LinearLayout card, String pkg, String id, String inheritLabel) {
+        TextView caption = ui.text("Lower screen", 11, Ui.MUTED, false);
+        caption.setPadding(0, ui.dp(8), 0, 0);
+        card.addView(caption);
+        LinearLayout row = new LinearLayout(this);
+        row.setPadding(0, ui.dp(4), 0, 0);
+        String[] labels = { inheritLabel, "Both screens", "Top only" };
+        int[] values = { ProfileStore.SCREEN_KEEP, ProfileStore.SCREEN_BOTH,
+                ProfileStore.SCREEN_TOP_ONLY };
+        int current = profiles.screen(id);
+        for (int i = 0; i < values.length; i++) {
+            int mode = values[i];
+            TextView chip = ui.chip(labels[i], current == mode, Ui.SUCCESS, 11, 8);
+            chip.setContentDescription("Lower screen: " + labels[i]);
+            chip.setOnClickListener(v -> {
+                profiles.setScreen(id, mode);
+                refresh(pkg);
+            });
+            row.addView(chip, weighted(i));
+        }
+        card.addView(row);
+    }
+
+    private LinearLayout.LayoutParams weighted(int index) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        if (index > 0) lp.leftMargin = ui.dp(6);
+        return lp;
+    }
+
+    // ------------------------------------------------------------ games
+
+    private boolean isSteamGame(Profile game) {
+        return ActivityModeDetector.isDroidDeck(game.packageName)
+                && game.id.startsWith("game:" + game.packageName + ":steam-");
+    }
+
+    /** Only on tap: DroidDeck's local library, then Steam's API. */
+    private void lookupTitle(Profile game, Button button) {
+        if (!isSteamGame(game) || !queuedTitles.add(game.id)) return;
+        button.setEnabled(false);
+        button.setText("Finding…");
+        if (titleExecutor == null) titleExecutor = Executors.newSingleThreadExecutor();
+        String steamId = game.id.substring(("game:" + game.packageName + ":steam-").length());
+        titleExecutor.execute(() -> {
+            String resolved = SteamTitleResolver.resolve(getApplicationContext(), steamId);
+            runOnUiThread(() -> {
+                queuedTitles.remove(game.id);
+                if (isFinishing() || isDestroyed()) return;
+                if (resolved == null) {
+                    button.setEnabled(true);
+                    button.setText("Find name");
+                    Toast.makeText(this, "Name not found", Toast.LENGTH_SHORT).show();
+                } else {
+                    profiles.renameGame(game.id, resolved);
+                    refresh(game.packageName);
+                }
+            });
+        });
+    }
+
+    private void renameGame(Profile game) {
+        EditText field = new EditText(this);
+        field.setSingleLine(true);
+        field.setHint("Game name");
+        if (!GameTitles.unresolved(game.name)) field.setText(game.name);
+        LinearLayout wrapper = new LinearLayout(this);
+        wrapper.setPadding(ui.dp(16), 0, ui.dp(16), 0);
+        wrapper.addView(field, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        new AlertDialog.Builder(this)
+                .setTitle("Game name")
+                .setView(wrapper)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", (dialog, which) -> {
+                    profiles.renameGame(game.id, field.getText().toString());
+                    refresh(game.packageName);
+                }).show();
+    }
+
+    // ------------------------------------------------------------ categories
 
     private void showRenameMenu(String category, View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
@@ -368,14 +640,12 @@ public final class MainActivity extends Activity {
         menu.show();
     }
 
-    /** Creating and renaming categories both modify the original persisted store. */
-    private void editCategory(String current, Profile assign) {
+    /** New category (optionally assigning an app to it) or rename. */
+    private void editCategory(String current, String assignPkg) {
         boolean rename = current != null;
         EditText field = new EditText(this);
         field.setSingleLine(true);
         field.setHint("Category name");
-        field.setTextColor(WHITE);
-        field.setHintTextColor(MUTED);
         field.setFilters(new android.text.InputFilter[] {
                 new android.text.InputFilter.LengthFilter(32) });
         if (rename) {
@@ -383,8 +653,9 @@ public final class MainActivity extends Activity {
             field.setSelection(current.length());
         }
         LinearLayout wrapper = new LinearLayout(this);
-        wrapper.setPadding(dp(16), 0, dp(16), 0);
-        wrapper.addView(field);
+        wrapper.setPadding(ui.dp(16), 0, ui.dp(16), 0);
+        wrapper.addView(field, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(rename ? "Rename category" : "New category")
                 .setView(wrapper)
@@ -397,13 +668,13 @@ public final class MainActivity extends Activity {
                     boolean saved = rename ? profiles.renameCategory(current, next)
                             : profiles.addCategory(next);
                     if (!saved) {
-                        field.setError("Use a unique name (1–32 characters; not All apps)");
+                        field.setError("Use a unique name (1–32 characters, not " + MY_APPS + ")");
                         return;
                     }
-                    if (rename && collapsedCategories.remove(current)) collapsedCategories.add(next);
-                    if (assign != null) profiles.setCategory(assign.packageName, next);
+                    if (rename && collapsedGroups.remove(current)) collapsedGroups.add(next);
+                    if (assignPkg != null) profiles.setCategory(assignPkg, next);
                     dialog.dismiss();
-                    draw(true);
+                    refresh(null);
                 }));
         dialog.show();
     }
@@ -411,260 +682,100 @@ public final class MainActivity extends Activity {
     private void confirmRemoveCategory(String category) {
         new AlertDialog.Builder(this)
                 .setTitle("Delete " + category + "?")
-                .setMessage("The category will be deleted. Its apps remain in All apps, "
-                        + "and their refresh-rate profiles will not change.")
+                .setMessage("Its apps stay in " + MY_APPS + " with all their settings.")
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Delete", (dialog, which) -> {
                     profiles.removeCategory(category);
-                    collapsedCategories.remove(category);
-                    draw(true);
+                    collapsedGroups.remove(category);
+                    refresh(null);
                 }).show();
     }
 
-    private void showCategoryMenu(Profile profile, View anchor) {
+    private void showCategoryMenu(String pkg, View anchor) {
         PopupMenu menu = new PopupMenu(this, anchor);
-        String current = profiles.categoryFor(profile.packageName);
+        String current = profiles.categoryFor(pkg);
         List<String> categories = profiles.categories();
         if (!current.isEmpty()) menu.getMenu().add(0, 0, 0, "Remove from category");
-        for (int i = 0; i < categories.size(); i++) {
-            menu.getMenu().add(0, i + 1, i + 1, categories.get(i))
-                    .setChecked(categories.get(i).equals(current));
-        }
-        menu.getMenu().add(0, categories.size() + 1, categories.size() + 1,
-                "+ New category");
+        for (int i = 0; i < categories.size(); i++)
+            menu.getMenu().add(0, i + 1, i + 1, categories.get(i));
+        menu.getMenu().add(0, categories.size() + 1, categories.size() + 1, "+ New category");
         menu.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
             if (id == categories.size() + 1) {
-                editCategory(null, profile);
+                editCategory(null, pkg);
             } else {
-                profiles.setCategory(profile.packageName,
-                        id == 0 ? "" : categories.get(id - 1));
-                draw(true);
+                profiles.setCategory(pkg, id == 0 ? "" : categories.get(id - 1));
+                refresh(pkg);
             }
             return true;
         });
         menu.show();
     }
 
-    private boolean twoColumns() {
-        return getResources().getConfiguration().screenWidthDp >= 640;
-    }
+    // ------------------------------------------------------------ permissions
 
-    private int descendantTop(View descendant) {
-        int top = 0;
-        View node = descendant;
-        while (node != content) {
-            top += node.getTop();
-            ViewParent parent = node.getParent();
-            if (!(parent instanceof View)) break;
-            node = (View) parent;
-        }
-        return top;
-    }
-
-    private View buildProfile(Profile profile, List<Profile> games) {
-        LinearLayout panel = card();
-        LinearLayout top = new LinearLayout(this);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setOrientation(LinearLayout.HORIZONTAL);
-        ImageView icon = appIcon(profile.packageName);
-        if (icon.getDrawable() != null) {
-            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(38), dp(38));
-            ip.setMargins(0, 0, dp(12), 0);
-            top.addView(icon, ip);
-        }
-        LinearLayout labels = new LinearLayout(this);
-        labels.setOrientation(LinearLayout.VERTICAL);
-        TextView name = text(profile.name, 16, WHITE, true);
-        name.setMaxLines(2);
-        labels.addView(name);
-        top.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        String category = profiles.categoryFor(profile.packageName);
-        TextView selector = text(category.isEmpty() ? "+" : category + " ▾",
-                category.isEmpty() ? 22 : 12, ACCENT, true);
-        selector.setMaxLines(1);
-        selector.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        selector.setGravity(Gravity.CENTER);
-        selector.setPadding(dp(7), 0, dp(7), 0);
-        selector.setMinHeight(dp(40));
-        selector.setMinWidth(dp(40));
-        selector.setMaxWidth(dp(110));
-        if (!category.isEmpty()) selector.setBackground(rounded(DIVIDER, 9, 0));
-        selector.setContentDescription((category.isEmpty() ? "Add " : "Change ")
-                + "category for " + profile.name);
-        selector.setOnClickListener(v -> showCategoryMenu(profile, selector));
-        LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sp.leftMargin = dp(8);
-        top.addView(selector, sp);
-        panel.addView(top);
-
-        boolean droidDeck = ActivityModeDetector.isDroidDeck(profile.packageName);
-        boolean hasSession = ProfileStore.hasSessionProfile(profile.packageName);
-        if (hasSession) addCaption(panel, droidDeck ? "FRONTEND / STEAM MENU" : "MENU / LIBRARY");
-        addRateChoices(panel, profile.id, profile.rate, "Manual");
-        addScreenChoices(panel, profile.id, "No change");
-
-        if (hasSession) {
-            addCaption(panel, droidDeck ? "STEAM GAMEPLAY (DEFAULT)" : "GAMEPLAY (ALL GAMES)");
-            String gameplay = ProfileStore.gameplayId(profile.packageName);
-            addRateChoices(panel, gameplay, profiles.rate(gameplay), "Menu rate");
-            addScreenChoices(panel, gameplay, "Menu setting");
-        }
-
-        int gameCount = games.size();
-        if (gameCount > 0) {
-            final String pkg = profile.packageName;
-            boolean open = expandedGames.contains(pkg);
-            TextView gameToggle = text((open ? "▾  " : "▸  ") + "Individual games (" + gameCount + ")",
-                    14, ACCENT, true);
-            gameToggle.setPadding(0, dp(16), 0, dp(8));
-            gameToggle.setOnClickListener(v -> {
-                if (!expandedGames.add(pkg)) expandedGames.remove(pkg);
-                draw(true);
-            });
-            panel.addView(gameToggle);
-            if (open) {
-                for (Profile child : games) {
-                    TextView gameName = text(GameTitles.display(child.name), 13, MUTED, true);
-                    gameName.setPadding(0, dp(14), 0, 0);
-                    panel.addView(gameName);
-                    if (GameTitles.unresolved(child.name)) {
-                        // Name lookups are strictly opt-in; no automatic network or library access.
-                        gameName.setOnClickListener(v -> renameGame(child));
-                        if (isSteamGame(child)) {
-                            Button find = action("Find name");
-                            find.setOnClickListener(v -> lookupTitle(child, find));
-                            panel.addView(find);
-                        }
-                    }
-                    addRateChoices(panel, child.id, child.rate,
-                            hasSession ? "Gameplay default" : "App default");
-                    addScreenChoices(panel, child.id,
-                            hasSession ? "Gameplay default" : "App default");
-                }
-            }
-        }
-        View wrapper = margin(panel, 9);
-        // Keep the All apps card as the shortcut target when a second copy exists.
-        if (!profileViews.containsKey(profile.id)) profileViews.put(profile.id, wrapper);
-        return wrapper;
-    }
-
-    private boolean isSteamGame(Profile child) {
-        return ActivityModeDetector.isDroidDeck(child.packageName)
-                && child.id.startsWith("game:" + child.packageName + ":steam-");
-    }
-
-    /** Explicitly requested by the user: local library, then Steam fallback. */
-    private void lookupTitle(Profile child, Button button) {
-        if (!isSteamGame(child) || !queuedTitles.add(child.id)) return;
-        button.setEnabled(false);
-        button.setText("Finding...");
-        if (titleExecutor == null) titleExecutor = Executors.newSingleThreadExecutor();
-        String prefix = "game:" + child.packageName + ":steam-";
-        String steamId = child.id.substring(prefix.length());
-        titleExecutor.execute(() -> {
-            String resolved = SteamTitleResolver.resolve(getApplicationContext(), steamId);
-            if (resolved != null) profiles.updateGameName(child.id, resolved);
-            runOnUiThread(() -> {
-                queuedTitles.remove(child.id);
-                if (isFinishing() || isDestroyed()) return;
-                if (resolved == null) {
-                    button.setEnabled(true);
-                    button.setText("Find name");
-                    Toast.makeText(this, "Name not found", Toast.LENGTH_SHORT).show();
-                } else draw(true);
-            });
-        });
-    }
-
-    private void renameGame(Profile child) {
-        EditText field = new EditText(this);
-        field.setSingleLine(true);
-        field.setHint("Game name");
-        int inset = dp(16);
-        LinearLayout wrapper = new LinearLayout(this);
-        wrapper.setPadding(inset, 0, inset, 0);
-        wrapper.addView(field);
-        new AlertDialog.Builder(this)
-                .setTitle("Game name")
-                .setView(wrapper)
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Save", (dialog, which) -> {
-                    profiles.renameGame(child.id, field.getText().toString());
-                    draw(true);
-                }).show();
-    }
-
-    @Override protected void onDestroy() {
-        if (titleExecutor != null) titleExecutor.shutdownNow();
-        super.onDestroy();
-    }
-
-    /** Always-visible generic permissions; collapse only when all three are granted. */
+    /** Shown until everything is granted, then collapsible. */
     private void drawPermissions() {
+        permissionsPanel.removeAllViews();
         boolean write = Settings.System.canWrite(this);
         boolean monitoring = isMonitoringEnabled();
         boolean gameAccess = LocalAdbGrant.granted(this);
         boolean complete = write && monitoring && gameAccess;
         if (!complete) permissionsExpanded = true;
-        else if (permissionsExpanded == null || !previousPermissionsComplete)
-            permissionsExpanded = false;
+        else if (permissionsExpanded == null || !previousPermissionsComplete) permissionsExpanded = false;
         previousPermissionsComplete = complete;
 
-        LinearLayout panel = card();
-        TextView heading = text((complete ? "✓  Permissions granted" : "Permissions")
-                + (permissionsExpanded ? "   ▾" : "   ▸"), 16,
-                complete ? SUCCESS : WHITE, true);
-        heading.setPadding(0, dp(2), 0, permissionsExpanded ? dp(9) : dp(2));
+        LinearLayout panel = ui.card();
+        TextView heading = ui.text((complete ? "✓  Permissions granted" : "Permissions")
+                + (permissionsExpanded ? "   ▾" : "   ▸"), 16, complete ? Ui.SUCCESS : Ui.WHITE, true);
+        heading.setPadding(0, ui.dp(2), 0, permissionsExpanded ? ui.dp(9) : ui.dp(2));
         heading.setOnClickListener(v -> {
             if (complete) {
                 permissionsExpanded = !permissionsExpanded;
-                draw(true);
+                drawPermissions();
             }
         });
         panel.addView(heading);
         if (permissionsExpanded) {
-            permissionRow(panel, "Modify system settings", write,
-                    "Allow", () -> startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+            permissionRow(panel, "Modify system settings", write, "Allow",
+                    () -> startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
                             Uri.parse("package:" + getPackageName()))));
-            permissionRow(panel, "App detection", monitoring,
-                    "Enable", () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+            permissionRow(panel, "App detection", monitoring, "Enable",
+                    () -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
             permissionRow(panel, "Game detection", gameAccess, null, null);
             if (!gameAccess) addGameDetectionSetup(panel);
         }
-        content.addView(margin(panel, 0));
-    }
-
-    private TextView mutedLine(String text) {
-        TextView line = text(text, 13, MUTED, false);
-        line.setPadding(0, dp(9), 0, dp(6));
-        return line;
+        permissionsPanel.addView(panel, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
     }
 
     private void permissionRow(LinearLayout panel, String label, boolean granted,
                                String actionLabel, Runnable action) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        TextView name = text((granted ? "✓  " : "○  ") + label, 13,
-                granted ? SUCCESS : WHITE, false);
-        name.setPadding(0, dp(8), 0, dp(8));
+        TextView name = ui.text((granted ? "✓  " : "○  ") + label, 13,
+                granted ? Ui.SUCCESS : Ui.WHITE, false);
+        name.setPadding(0, ui.dp(8), 0, ui.dp(8));
         row.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (!granted && actionLabel != null && action != null) {
-            Button button = action(actionLabel);
+            Button button = ui.action(actionLabel);
             button.setOnClickListener(v -> action.run());
             row.addView(button);
         }
         panel.addView(row);
     }
 
+    private TextView mutedLine(String text) {
+        TextView line = ui.text(text, 13, Ui.MUTED, false);
+        line.setPadding(0, ui.dp(9), 0, ui.dp(6));
+        return line;
+    }
+
     private void addGameDetectionSetup(LinearLayout panel) {
-        Button enable = action("Enable game detection");
-        TextView result = text(permissionSetupResult == null ? "" : permissionSetupResult,
-                12, MUTED, false);
+        Button enable = ui.action("Enable game detection");
         panel.addView(enable);
-        panel.addView(result);
+        if (permissionSetupResult != null)
+            panel.addView(ui.text(permissionSetupResult, 12, Ui.MUTED, false));
         enable.setOnClickListener(v -> {
             enable.setEnabled(false);
             new Thread(() -> {
@@ -672,211 +783,79 @@ public final class MainActivity extends Activity {
                 boolean granted = LocalAdbGrant.granted(getApplicationContext());
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    enable.setEnabled(true);
-                    if (granted) {
-                        showManualPermissionFallback = false;
-                        permissionSetupResult = null;
-                    } else {
-                        showManualPermissionFallback = true;
-                        permissionSetupResult = "Automatic setup unavailable on this firmware.";
-                    }
-                    draw(true);
+                    showManualPermissionFallback = !granted;
+                    permissionSetupResult = granted ? null
+                            : "Automatic setup unavailable on this firmware.";
+                    drawPermissions();
                 });
             }, "ThorPermissionGrant").start();
         });
-        if (showManualPermissionFallback) {
-            panel.addView(mutedLine("Alternative: enable Wireless debugging and pair locally."));
-            Button settings = action("Open Wireless debugging settings");
-            settings.setOnClickListener(v -> startActivity(
-                    new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)));
-            panel.addView(settings);
-            EditText pairingPort = input("Pairing port", false);
-            EditText pairingCode = input("Six-digit pairing code", true);
-            EditText connectionPort = input("Connection port (optional)", false);
-            panel.addView(pairingPort);
-            panel.addView(pairingCode);
-            panel.addView(connectionPort);
-            TextView fallbackResult = text("", 12, MUTED, false);
-            panel.addView(fallbackResult);
-            Button pair = action("Pair on this Thor");
-            pair.setOnClickListener(v -> {
-                pair.setEnabled(false);
-                LocalAdbGrant.pairAndGrant(this, pairingPort.getText().toString(),
-                        pairingCode.getText().toString(), connectionPort.getText().toString(),
-                        (message, granted) -> runOnUiThread(() -> {
-                            if (isFinishing() || isDestroyed()) return;
-                            pair.setEnabled(true);
-                            fallbackResult.setText(message);
-                            if (granted && LocalAdbGrant.granted(this)) {
-                                showManualPermissionFallback = false;
-                                permissionSetupResult = null;
-                                draw(true);
-                            }
-                        }));
-            });
-            panel.addView(pair);
-        }
+        if (!showManualPermissionFallback) return;
+        panel.addView(mutedLine("Alternative: enable Wireless debugging and pair locally."));
+        Button settings = ui.action("Open Wireless debugging settings");
+        settings.setOnClickListener(v -> startActivity(
+                new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)));
+        panel.addView(settings);
+        EditText pairingPort = input("Pairing port", false);
+        EditText pairingCode = input("Six-digit pairing code", true);
+        EditText connectionPort = input("Connection port (optional)", false);
+        panel.addView(pairingPort);
+        panel.addView(pairingCode);
+        panel.addView(connectionPort);
+        TextView result = ui.text("", 12, Ui.MUTED, false);
+        panel.addView(result);
+        Button pair = ui.action("Pair on this Thor");
+        pair.setOnClickListener(v -> {
+            pair.setEnabled(false);
+            LocalAdbGrant.pairAndGrant(this, pairingPort.getText().toString(),
+                    pairingCode.getText().toString(), connectionPort.getText().toString(),
+                    (message, granted) -> runOnUiThread(() -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        pair.setEnabled(true);
+                        result.setText(message);
+                        if (granted && LocalAdbGrant.granted(this)) {
+                            showManualPermissionFallback = false;
+                            permissionSetupResult = null;
+                            drawPermissions();
+                        }
+                    }));
+        });
+        panel.addView(pair);
     }
 
     private EditText input(String hint, boolean code) {
         EditText field = new EditText(this);
         field.setSingleLine(true);
         field.setHint(hint);
-        field.setHintTextColor(MUTED);
-        field.setTextColor(WHITE);
+        field.setHintTextColor(Ui.MUTED);
+        field.setTextColor(Ui.WHITE);
         field.setTextSize(14);
-        field.setInputType(InputType.TYPE_CLASS_NUMBER | (code
-                ? InputType.TYPE_NUMBER_VARIATION_PASSWORD : 0));
-        field.setPadding(dp(4), dp(10), dp(4), dp(10));
+        field.setInputType(InputType.TYPE_CLASS_NUMBER
+                | (code ? InputType.TYPE_NUMBER_VARIATION_PASSWORD : 0));
+        field.setPadding(ui.dp(4), ui.dp(10), ui.dp(4), ui.dp(10));
         return field;
-    }
-
-    private void addCaption(LinearLayout panel, String label) {
-        TextView caption = text(label, 11, MUTED, true);
-        caption.setPadding(0, dp(14), 0, 0);
-        panel.addView(caption);
-    }
-
-    private void addRateChoices(LinearLayout panel, String id, int currentRate, String inheritLabel) {
-        LinearLayout controls = new LinearLayout(this);
-        controls.setOrientation(LinearLayout.HORIZONTAL);
-        controls.setPadding(0, dp(8), 0, 0);
-        String[] labels = { inheritLabel, "60 Hz", "120 Hz" };
-        int[] values = {0, 60, 120};
-        for (int i = 0; i < values.length; i++) {
-            int hz = values[i];
-            TextView choice = text(labels[i], 12, currentRate == hz ? BG : WHITE, true);
-            choice.setGravity(Gravity.CENTER);
-            choice.setPadding(dp(4), dp(12), dp(4), dp(12));
-            choice.setBackground(rounded(currentRate == hz ? ACCENT : DIVIDER, 9, 0));
-            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i != 0) cp.leftMargin = dp(6);
-            controls.addView(choice, cp);
-            choice.setOnClickListener(v -> {
-                profiles.setRate(id, hz);
-                if (hz != 0 && !Settings.System.canWrite(this))
-                    Toast.makeText(this, "First grant Modify system settings", Toast.LENGTH_LONG).show();
-                draw(true);
-            });
-        }
-        panel.addView(controls);
-    }
-
-    /** Lower screen on/off when this app or game opens (applied on each switch). */
-    private void addScreenChoices(LinearLayout panel, String id, String inheritLabel) {
-        TextView caption = text("Lower screen", 11, MUTED, false);
-        caption.setPadding(0, dp(8), 0, 0);
-        panel.addView(caption);
-        LinearLayout controls = new LinearLayout(this);
-        controls.setOrientation(LinearLayout.HORIZONTAL);
-        controls.setPadding(0, dp(4), 0, 0);
-        String[] labels = { inheritLabel, "Both screens", "Top only" };
-        int[] values = { ProfileStore.SCREEN_KEEP, ProfileStore.SCREEN_BOTH,
-                ProfileStore.SCREEN_TOP_ONLY };
-        int current = profiles.screen(id);
-        for (int i = 0; i < values.length; i++) {
-            int mode = values[i];
-            boolean selected = current == mode;
-            TextView choice = text(labels[i], 11, selected ? BG : WHITE, true);
-            choice.setGravity(Gravity.CENTER);
-            choice.setMaxLines(1);
-            choice.setPadding(dp(4), dp(8), dp(4), dp(8));
-            choice.setBackground(rounded(selected ? SUCCESS : DIVIDER, 9, 0));
-            choice.setContentDescription("Lower screen: " + labels[i]);
-            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(0,
-                    ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            if (i != 0) cp.leftMargin = dp(6);
-            controls.addView(choice, cp);
-            choice.setOnClickListener(v -> {
-                profiles.setScreen(id, mode);
-                draw(true);
-            });
-        }
-        panel.addView(controls);
     }
 
     private boolean isMonitoringEnabled() {
         AccessibilityManager manager = (AccessibilityManager) getSystemService(ACCESSIBILITY_SERVICE);
+        if (manager == null) return false;
         ComponentName required = new ComponentName(this, AppMonitorService.class);
         for (AccessibilityServiceInfo info : manager.getEnabledAccessibilityServiceList(
                 AccessibilityServiceInfo.FEEDBACK_ALL_MASK)) {
-            if (info.getResolveInfo() != null && info.getResolveInfo().serviceInfo != null) {
-                ComponentName actual = new ComponentName(info.getResolveInfo().serviceInfo.packageName,
-                        info.getResolveInfo().serviceInfo.name);
-                if (actual.equals(required)) return true;
-            }
+            if (info.getResolveInfo() == null || info.getResolveInfo().serviceInfo == null) continue;
+            ComponentName actual = new ComponentName(info.getResolveInfo().serviceInfo.packageName,
+                    info.getResolveInfo().serviceInfo.name);
+            if (actual.equals(required)) return true;
         }
         return false;
     }
 
-    private ImageView appIcon(String packageName) {
-        ImageView icon = new ImageView(this);
-        try {
-            icon.setImageDrawable(getPackageManager().getApplicationIcon(packageName));
-        } catch (PackageManager.NameNotFoundException ignored) { }
-        return icon;
-    }
-
     private String installedVersionName() {
         try {
-            @SuppressWarnings("deprecation")
             String name = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
             return name == null ? "?" : name;
         } catch (PackageManager.NameNotFoundException e) {
             return "?";
         }
-    }
-
-    private int dp(int value) { return Math.round(getResources().getDisplayMetrics().density * value); }
-
-    private TextView text(String value, int sp, int color, boolean bold) {
-        TextView v = new TextView(this);
-        v.setText(value);
-        v.setTextSize(sp);
-        v.setTextColor(color);
-        if (bold) v.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        return v;
-    }
-
-    private void section(String label) {
-        TextView v = text(label, 11, MUTED, true);
-        v.setLetterSpacing(0.12f);
-        v.setPadding(dp(3), dp(20), 0, dp(10));
-        content.addView(v);
-    }
-
-    private LinearLayout card() {
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(16), dp(16), dp(16), dp(16));
-        panel.setBackground(rounded(CARD, 15, DIVIDER));
-        return panel;
-    }
-
-    private View margin(View view, int top) {
-        LinearLayout wrapper = new LinearLayout(this);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(top);
-        wrapper.addView(view, lp);
-        return wrapper;
-    }
-
-    private Button action(String label) {
-        Button button = new Button(this);
-        button.setText(label);
-        button.setAllCaps(false);
-        button.setTextColor(BG);
-        button.setBackground(rounded(ACCENT, 10, 0));
-        button.setPadding(dp(12), dp(10), dp(12), dp(10));
-        return button;
-    }
-
-    private GradientDrawable rounded(int fill, int radius, int border) {
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(fill);
-        bg.setCornerRadius(dp(radius));
-        if (border != 0) bg.setStroke(dp(1), border);
-        return bg;
     }
 }
