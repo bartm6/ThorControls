@@ -27,7 +27,6 @@ public final class AppMonitorService extends AccessibilityService {
     private ProfileStore profiles;
     private RateController rates;
     private BottomScreenSleeper sleeper;
-    private ScreenSwapper swapper;
     private String activeId;
     private String activePkg;
     private String activeGameId;
@@ -103,8 +102,6 @@ public final class AppMonitorService extends AccessibilityService {
         profiles.preferences().registerOnSharedPreferenceChangeListener(profileListener);
         sleeper = new BottomScreenSleeper(this, profiles);
         sleeper.start();
-        swapper = new ScreenSwapper(this, profiles, sleeper);
-        swapper.start();
         if (!profiles.enabled()) {
             rates.relinquish();
         } else {
@@ -397,12 +394,6 @@ public final class AppMonitorService extends AccessibilityService {
 
     @Override public void onInterrupt() { }
 
-    /** Every button press passes here first (flagRequestFilterKeyEvents). Keep it fast. */
-    @Override
-    protected boolean onKeyEvent(android.view.KeyEvent event) {
-        return swapper != null && swapper.onKeyEvent(event);
-    }
-
     @Override
     public boolean onUnbind(android.content.Intent intent) {
         cleanup();
@@ -419,10 +410,6 @@ public final class AppMonitorService extends AccessibilityService {
         if (cleaned) return;
         cleaned = true;
         main.removeCallbacks(resumeRates);
-        if (swapper != null) {
-            swapper.stop();
-            swapper = null;
-        }
         if (sleeper != null) {
             sleeper.stop();
             sleeper = null;

@@ -22,9 +22,6 @@ import java.util.Set;
  *   game.name.<profile>      string   title of a detected game
  *   bottom.sleep.enabled     boolean  black out the bottom screen when not touched
  *   bottom.sleep.seconds     int      seconds without a touch before it sleeps
- *   swap.enabled             boolean  a button swaps the top and bottom screen apps
- *   swap.key                 int      Android key code of that button (0 = none)
- *   swap.long                boolean  true = long press, false = short press
  *
  * Profile ids: app:<pkg> (the app / menu), play:<pkg> (emulator gameplay
  * default) and game:<pkg>:<key> (one detected game).
@@ -44,9 +41,6 @@ final class ProfileStore {
     static final int MIN_SLEEP_SECONDS = 5;
     static final int MAX_SLEEP_SECONDS = 86_400;
     static final int DEFAULT_SLEEP_SECONDS = 60;
-    static final String SWAP_ENABLED = "swap.enabled";
-    static final String SWAP_KEY = "swap.key";
-    static final String SWAP_LONG = "swap.long";
 
     private static final int MAX_CATEGORY_LENGTH = 32;
     private static final String DROIDDECK_STEAM = "game:com.droiddeck.launcher:steam-";
@@ -107,24 +101,6 @@ final class ProfileStore {
             throw new IllegalArgumentException("Unsupported sleep time");
         p.edit().putInt(BOTTOM_SLEEP_SECONDS, seconds).apply();
     }
-
-    // ------------------------------------------------------ swap screens
-
-    boolean swapEnabled() { return p.getBoolean(SWAP_ENABLED, false); }
-
-    void setSwapEnabled(boolean enabled) { p.edit().putBoolean(SWAP_ENABLED, enabled).apply(); }
-
-    /** Key code of the swap button; 0 = not chosen yet. */
-    int swapKey() { return Math.max(0, p.getInt(SWAP_KEY, 0)); }
-
-    void setSwapKey(int keyCode) {
-        if (keyCode <= 0) p.edit().remove(SWAP_KEY).apply();
-        else p.edit().putInt(SWAP_KEY, keyCode).apply();
-    }
-
-    boolean swapLongPress() { return p.getBoolean(SWAP_LONG, false); }
-
-    void setSwapLongPress(boolean longPress) { p.edit().putBoolean(SWAP_LONG, longPress).apply(); }
 
     // ---------------------------------------------------- selected apps
 
