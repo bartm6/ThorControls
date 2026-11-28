@@ -7,7 +7,8 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -92,10 +93,20 @@ final class Ui {
         return bg;
     }
 
-    /** Touch and d-pad focus feedback on top of an optional background. */
+    /**
+     * Plain press and d-pad focus feedback: a lighter layer while pressed or
+     * focused, switched instantly. No ripple, no animation.
+     */
     Drawable pressable(Drawable content, int radius) {
-        GradientDrawable mask = rounded(Color.WHITE, radius, 0);
-        return new RippleDrawable(ColorStateList.valueOf(PRESS), content, mask);
+        Drawable base = content != null ? content : new ColorDrawable(Color.TRANSPARENT);
+        Drawable highlight = new LayerDrawable(new Drawable[] { base, rounded(PRESS, radius, 0) });
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[] { android.R.attr.state_pressed }, highlight);
+        states.addState(new int[] { android.R.attr.state_focused }, highlight);
+        states.addState(new int[0], base);
+        states.setEnterFadeDuration(0);
+        states.setExitFadeDuration(0);
+        return states;
     }
 
     void makePressable(View view, int radius) {
