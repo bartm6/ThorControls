@@ -26,6 +26,11 @@ import android.widget.Toast;
  *
  * Touches are noticed by a 1x1 invisible watcher window that receives
  * ACTION_OUTSIDE for every touch on that display. Main thread only.
+ *
+ * Asleep stays asleep: if the bottom screen was black when it went off
+ * (standby, lid closed, AYN button), it is still black when it comes back,
+ * until a double tap. The black layer is kept while the screen is off, so
+ * there is no flash of content on wake.
  */
 final class BottomScreenSleeper implements DisplayManager.DisplayListener {
     private static final String TAG = "ThorControls";
@@ -45,6 +50,10 @@ final class BottomScreenSleeper implements DisplayManager.DisplayListener {
     private View watcher;
     private View curtain;
     private boolean unsupported;
+    /** The app on the top screen asks to keep the bottom screen awake. */
+    private boolean paused;
+    /** The bottom display went away while asleep: black it out again when it returns. */
+    private boolean resumeAsleep;
 
     BottomScreenSleeper(AccessibilityService service, ProfileStore profiles) {
         this.service = service;
@@ -60,12 +69,8 @@ final class BottomScreenSleeper implements DisplayManager.DisplayListener {
 
     void stop() {
         if (displays != null) displays.unregisterDisplayListener(this);
-        main.removeCallbacks(sleepNow);
-        removeCurtain();
-        removeWatcher();
-        windows = null;
-        windowContext = null;
-        displayId = -1;
+        resumeAsleep = false;
+        forget();
     }
 
     /** The sleep setting changed: apply it and restart the countdown. */
@@ -73,6 +78,19 @@ final class BottomScreenSleeper implements DisplayManager.DisplayListener {
         unsupported = false;
         refresh();
         if (watcher != null && curtain == null) restartTimer();
+    }
+
+    /** Called when the top-screen app changes: some apps keep the bottom screen awake. */
+    void setPaused(boolean pause) {
+        if (paused == pause) return;
+        paused = pause;
+        if (pause) {
+            main.removeCallbacks(sleepNow);
+            removeCurtain();
+            resumeAsleep = false;
+        } else if (watcher != null && curtain == null) {
+            restartTimer();
+        }
     }
 
     /** Something happened on the bottom screen (touch, app opened): restart the countdown. */
@@ -83,25 +101,54 @@ final class BottomScreenSleeper implements DisplayManager.DisplayListener {
     /** Re-check settings and screen state. Safe to call often. */
     void refresh() {
         Display bottom = bottomDisplay();
-        boolean active = !unsupported && profiles.bottomSleepEnabled() && bottom != null
-                && bottom.getState() == Display.STATE_ON && power != null && power.isInteractive();
-        if (!active) {
-            main.removeCallbacks(sleepNow);
-            removeCurtain();
-            removeWatcher();
+        if (unsupported || !profiles.bottomSleepEnabled()) {
+            resumeAsleep = false;
+            forget();
+            return;
+        }
+        if (bottom == null) {
+            // The bottom display disappeared (some firmware removes it when off).
+            resumeAsleep |= curtain != null;
+            forget();
             return;
         }
         if (bottom.getDisplayId() != displayId || windows == null) {
+            resumeAsleep |= curtain != null;
             removeCurtain();
             removeWatcher();
             displayId = bottom.getDisplayId();
             windowContext = overlayContext(bottom);
             windows = windowContext.getSystemService(WindowManager.class);
         }
+        boolean on = bottom.getState() == Display.STATE_ON && power != null && power.isInteractive();
+        if (!on) {
+            // Standby, lid closed or bottom screen switched off: stop counting.
+            // A black layer stays, so the screen is still black when it comes back.
+            main.removeCallbacks(sleepNow);
+            if (curtain == null) removeWatcher();
+            return;
+        }
         if (watcher == null) {
             addWatcher();
-            if (watcher != null) restartTimer();
+            if (watcher == null) return;
+            if (resumeAsleep && !paused) {
+                resumeAsleep = false;
+                sleep();
+            } else {
+                resumeAsleep = false;
+                restartTimer();
+            }
         }
+    }
+
+    /** Drops both windows and the display they were on. */
+    private void forget() {
+        main.removeCallbacks(sleepNow);
+        removeCurtain();
+        removeWatcher();
+        windows = null;
+        windowContext = null;
+        displayId = -1;
     }
 
     // ------------------------------------------------------------ display listener
@@ -138,7 +185,7 @@ final class BottomScreenSleeper implements DisplayManager.DisplayListener {
     }
 
     private void sleep() {
-        if (watcher == null || curtain != null || windows == null) return;
+        if (paused || watcher == null || curtain != null || windows == null) return;
         View black = new View(windowContext);
         black.setBackgroundColor(Color.BLACK);
         black.setContentDescription("Bottom screen asleep. Double-tap to wake.");
@@ -174,6 +221,7 @@ final class BottomScreenSleeper implements DisplayManager.DisplayListener {
     }
 
     private void wake() {
+        resumeAsleep = false;
         removeCurtain();
         restartTimer();
         Log.i(TAG, "Bottom screen awake");
@@ -181,6 +229,7 @@ final class BottomScreenSleeper implements DisplayManager.DisplayListener {
 
     private void restartTimer() {
         main.removeCallbacks(sleepNow);
+        if (paused) return;
         main.postDelayed(sleepNow, profiles.bottomSleepSeconds() * 1000L);
     }
 

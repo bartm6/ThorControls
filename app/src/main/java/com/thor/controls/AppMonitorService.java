@@ -85,6 +85,10 @@ public final class AppMonitorService extends AccessibilityService {
                 if (sleeper != null) sleeper.settingsChanged();
                 return;
             }
+            if (key != null && key.startsWith(ProfileStore.AWAKE)) {
+                if (sleeper != null && activePkg != null) sleeper.setPaused(profiles.keepAwake(activePkg));
+                return;
+            }
             if (ProfileStore.SELECTED.equals(key)) {
                 main.post(this::reapplyForeground);
                 return;
@@ -187,8 +191,14 @@ public final class AppMonitorService extends AccessibilityService {
             if (sleeper != null) sleeper.onActivity();
             return;
         }
-        if (!profiles.enabled()) return;
         int type = event.getEventType();
+        // Per-app "keep bottom screen awake" follows the top app even with switching off.
+        if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && displayId == Display.DEFAULT_DISPLAY
+                && event.getPackageName() != null && sleeper != null) {
+            String pkg = event.getPackageName().toString();
+            if (!skip(pkg)) sleeper.setPaused(profiles.keepAwake(pkg));
+        }
+        if (!profiles.enabled()) return;
         if (type != AccessibilityEvent.TYPE_WINDOWS_CHANGED
                 && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
 
@@ -247,6 +257,7 @@ public final class AppMonitorService extends AccessibilityService {
         activeId = id;
         activePkg = pkg;
         activeGameId = gameId;
+        if (sleeper != null) sleeper.setPaused(profiles.keepAwake(pkg));
 
         if (newPackage) stopRetroWatcher();
         if (!observingDroidDeck) stopDroidWatcher();

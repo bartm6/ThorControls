@@ -182,6 +182,7 @@ public final class MainActivity extends Activity {
 
     void onSettingsClosed() {
         drawSetupBanner();
+        refresh(null);   // the keep-awake checkboxes follow the bottom screen setting
     }
 
     void checkForUpdates() { updater.checkForUpdates(); }
@@ -471,7 +472,10 @@ public final class MainActivity extends Activity {
         LinearLayout names = new LinearLayout(this);
         names.setOrientation(LinearLayout.VERTICAL);
         names.addView(ui.singleLine(app.name, 15, Ui.WHITE, true));
-        if (session) names.addView(ui.singleLine("Menu rate", 12, Ui.MUTED, false));
+        boolean awake = profiles.bottomSleepEnabled() && profiles.keepAwake(pkg);
+        String sub = session && awake ? "Menu rate, bottom screen stays awake"
+                : session ? "Menu rate" : awake ? "Bottom screen stays awake" : null;
+        if (sub != null) names.addView(ui.singleLine(sub, 12, Ui.MUTED, false));
         row.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         row.addView(ui.rateSwitch("Manual", profiles.rate(app.id), hz -> setRate(pkg, app.id, hz)));
@@ -510,6 +514,21 @@ public final class MainActivity extends Activity {
             }
             subRow(box, null, name, ui.rateSwitch("Default", profiles.rate(game.id),
                     hz -> setRate(pkg, game.id, hz)), find);
+        }
+
+        if (profiles.bottomSleepEnabled()) {
+            android.widget.CheckBox awake = new android.widget.CheckBox(this);
+            awake.setText("Keep bottom screen awake");
+            awake.setTextColor(Ui.WHITE);
+            awake.setTextSize(14);
+            awake.setButtonTintList(ColorStateList.valueOf(Ui.ACCENT));
+            awake.setChecked(profiles.keepAwake(pkg));
+            awake.setMinHeight(ui.dp(48));
+            awake.setOnCheckedChangeListener((b, on) -> {
+                profiles.setKeepAwake(pkg, on);
+                refresh(pkg);
+            });
+            box.addView(awake);
         }
 
         LinearLayout footer = new LinearLayout(this);

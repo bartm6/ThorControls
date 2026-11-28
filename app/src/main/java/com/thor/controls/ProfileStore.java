@@ -22,6 +22,7 @@ import java.util.Set;
  *   game.name.<profile>      string   title of a detected game
  *   bottom.sleep.enabled     boolean  black out the bottom screen when not touched
  *   bottom.sleep.seconds     int      seconds without a touch before it sleeps
+ *   awake.<package>          boolean  keep the bottom screen awake while this app is open
  *
  * Profile ids: app:<pkg> (the app / menu), play:<pkg> (emulator gameplay
  * default) and game:<pkg>:<key> (one detected game).
@@ -41,6 +42,7 @@ final class ProfileStore {
     static final int MIN_SLEEP_SECONDS = 5;
     static final int MAX_SLEEP_SECONDS = 86_400;
     static final int DEFAULT_SLEEP_SECONDS = 60;
+    static final String AWAKE = "awake.";
 
     private static final int MAX_CATEGORY_LENGTH = 32;
     private static final String DROIDDECK_STEAM = "game:com.droiddeck.launcher:steam-";
@@ -100,6 +102,16 @@ final class ProfileStore {
         if (seconds < MIN_SLEEP_SECONDS || seconds > MAX_SLEEP_SECONDS)
             throw new IllegalArgumentException("Unsupported sleep time");
         p.edit().putInt(BOTTOM_SLEEP_SECONDS, seconds).apply();
+    }
+
+    /** True: the bottom screen never sleeps while this (chosen) app is open. */
+    boolean keepAwake(String pkg) {
+        return pkg != null && isSelected(pkg) && p.getBoolean(AWAKE + pkg, false);
+    }
+
+    void setKeepAwake(String pkg, boolean awake) {
+        if (awake) p.edit().putBoolean(AWAKE + pkg, true).apply();
+        else p.edit().remove(AWAKE + pkg).apply();
     }
 
     // ---------------------------------------------------- selected apps
