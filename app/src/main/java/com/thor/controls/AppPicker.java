@@ -69,7 +69,7 @@ final class AppPicker {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Ui.BG);
-        root.setPadding(ui.dp(18), ui.dp(22), ui.dp(18), 0);
+        root.setPadding(ui.dp(20), ui.dp(18), ui.dp(20), 0);
         // Keep the keyboard closed until the search field is tapped.
         root.setFocusableInTouchMode(true);
 
@@ -77,11 +77,11 @@ final class AppPicker {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         LinearLayout titles = new LinearLayout(activity);
         titles.setOrientation(LinearLayout.VERTICAL);
-        titles.addView(ui.text("Choose apps", 22, Ui.WHITE, true));
+        titles.addView(ui.title("Choose apps"));
         count = ui.text("", 12, Ui.MUTED, false);
         titles.addView(count);
         bar.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        TextView done = ui.action("Done");
+        TextView done = ui.textButton("Done", Ui.ACCENT);
         done.setOnClickListener(v -> dialog.dismiss());
         bar.addView(done);
         root.addView(bar);
@@ -92,8 +92,8 @@ final class AppPicker {
         search.setTextColor(Ui.WHITE);
         search.setHintTextColor(Ui.MUTED);
         search.setTextSize(15);
-        search.setBackground(ui.rounded(Ui.CARD, 10, Ui.DIVIDER));
-        search.setPadding(ui.dp(14), ui.dp(11), ui.dp(14), ui.dp(11));
+        search.setBackground(ui.rounded(Ui.CARD, 20, 0));
+        search.setPadding(ui.dp(16), ui.dp(10), ui.dp(16), ui.dp(10));
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) { }
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { }
@@ -109,12 +109,14 @@ final class AppPicker {
 
         LinearLayout chips = new LinearLayout(activity);
         chips.setPadding(0, ui.dp(10), 0, ui.dp(6));
-        allChip = ui.chip("All apps", true, Ui.ACCENT, 12, 8);
-        selectedChip = ui.chip("Selected", false, Ui.ACCENT, 12, 8);
+        allChip = ui.chip("All apps", true, Ui.ACCENT, 13, 8);
+        selectedChip = ui.chip("Selected", false, Ui.ACCENT, 13, 8);
         allChip.setOnClickListener(v -> setOnlySelected(false));
         selectedChip.setOnClickListener(v -> setOnlySelected(true));
-        chips.addView(allChip, new LinearLayout.LayoutParams(ui.dp(110), ViewGroup.LayoutParams.WRAP_CONTENT));
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ui.dp(110), ViewGroup.LayoutParams.WRAP_CONTENT);
+        chips.addView(allChip, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         cp.leftMargin = ui.dp(8);
         chips.addView(selectedChip, cp);
         root.addView(chips);
@@ -162,9 +164,9 @@ final class AppPicker {
 
     private void setOnlySelected(boolean only) {
         onlySelected = only;
-        allChip.setBackground(ui.rounded(only ? Ui.DIVIDER : Ui.ACCENT, 9, 0));
+        allChip.setBackground(ui.pressable(ui.rounded(only ? Ui.CARD : Ui.ACCENT, 16, 0), 16));
         allChip.setTextColor(only ? Ui.WHITE : Ui.BG);
-        selectedChip.setBackground(ui.rounded(only ? Ui.ACCENT : Ui.DIVIDER, 9, 0));
+        selectedChip.setBackground(ui.pressable(ui.rounded(only ? Ui.ACCENT : Ui.CARD, 16, 0), 16));
         selectedChip.setTextColor(only ? Ui.BG : Ui.WHITE);
         filter();
     }
@@ -224,10 +226,11 @@ final class AppPicker {
 
         Row() {
             view.setGravity(Gravity.CENTER_VERTICAL);
-            view.setPadding(ui.dp(4), ui.dp(9), ui.dp(4), ui.dp(9));
+            view.setPadding(ui.dp(2), ui.dp(8), ui.dp(2), ui.dp(8));
+            view.setMinimumHeight(ui.dp(60));
             view.setLayoutParams(new AbsListView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(ui.dp(38), ui.dp(38));
+            LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36));
             ip.rightMargin = ui.dp(14);
             view.addView(icon, ip);
             LinearLayout labels = new LinearLayout(activity);

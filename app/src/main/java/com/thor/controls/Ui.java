@@ -1,24 +1,43 @@
 package com.thor.controls;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
+import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
+import android.widget.Switch;
 import android.widget.TextView;
 
-/** Shared colours and small view builders for the app's screens. */
+/**
+ * Design tokens and view builders.
+ *
+ * True black for the Thor's OLED panels. Colour carries meaning: 60 Hz is
+ * blue, 120 Hz is amber, so a glance down the list shows how each app runs.
+ */
 final class Ui {
-    static final int BG = Color.rgb(16, 20, 27);
-    static final int CARD = Color.rgb(28, 35, 45);
-    static final int MUTED = Color.rgb(153, 167, 184);
-    static final int ACCENT = Color.rgb(133, 187, 255);
-    static final int SUCCESS = Color.rgb(87, 207, 145);
-    static final int WHITE = Color.rgb(242, 246, 251);
-    static final int DIVIDER = Color.rgb(49, 60, 73);
-    static final int DANGER = Color.rgb(240, 92, 107);
+    static final int BG = Color.BLACK;
+    static final int CARD = Color.rgb(0x12, 0x14, 0x17);      // raised surface
+    static final int DIVIDER = Color.rgb(0x23, 0x27, 0x2D);   // hairlines, idle controls
+    static final int WHITE = Color.rgb(0xEC, 0xEF, 0xF3);     // primary text
+    static final int MUTED = Color.rgb(0x8A, 0x92, 0x9C);     // secondary text
+    static final int HZ60 = Color.rgb(0x7F, 0xB2, 0xFF);      // 60 Hz, also the UI accent
+    static final int HZ120 = Color.rgb(0xFF, 0xB5, 0x47);     // 120 Hz
+    static final int ACCENT = HZ60;
+    static final int SUCCESS = Color.rgb(0x6F, 0xD3, 0xA0);
+    static final int DANGER = Color.rgb(0xFF, 0x6B, 0x6B);
+    private static final int PRESS = 0x24FFFFFF;
+
+    static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
+    static final Typeface NUMERALS = Typeface.create("sans-serif-condensed", Typeface.BOLD);
 
     private final Context context;
     private final float density;
@@ -30,14 +49,38 @@ final class Ui {
 
     int dp(int value) { return Math.round(density * value); }
 
+    // ------------------------------------------------------------ text
+
     TextView text(String value, int sp, int color, boolean bold) {
         TextView v = new TextView(context);
         v.setText(value);
         v.setTextSize(sp);
         v.setTextColor(color);
-        if (bold) v.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        if (bold) v.setTypeface(MEDIUM);
         return v;
     }
+
+    TextView title(String value) {
+        TextView v = text(value, 20, WHITE, true);
+        v.setLetterSpacing(-0.01f);
+        return v;
+    }
+
+    /** Sentence-case section heading. */
+    TextView heading(String value) {
+        TextView v = text(value, 13, MUTED, true);
+        v.setPadding(0, dp(22), 0, dp(6));
+        return v;
+    }
+
+    TextView singleLine(String value, int sp, int color, boolean bold) {
+        TextView v = text(value, sp, color, bold);
+        v.setSingleLine(true);
+        v.setEllipsize(TextUtils.TruncateAt.END);
+        return v;
+    }
+
+    // ------------------------------------------------------------ surfaces
 
     GradientDrawable rounded(int fill, int radius, int border) {
         GradientDrawable bg = new GradientDrawable();
@@ -47,31 +90,122 @@ final class Ui {
         return bg;
     }
 
+    /** Touch and d-pad focus feedback on top of an optional background. */
+    Drawable pressable(Drawable content, int radius) {
+        GradientDrawable mask = rounded(Color.WHITE, radius, 0);
+        return new RippleDrawable(ColorStateList.valueOf(PRESS), content, mask);
+    }
+
+    void makePressable(View view, int radius) {
+        view.setBackground(pressable(null, radius));
+        view.setFocusable(true);
+    }
+
+    View divider(int insetLeft) {
+        View line = new View(context);
+        line.setBackgroundColor(DIVIDER);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(1) / 2));
+        lp.leftMargin = insetLeft;
+        line.setLayoutParams(lp);
+        return line;
+    }
+
     LinearLayout card() {
         LinearLayout panel = new LinearLayout(context);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setPadding(dp(16), dp(16), dp(16), dp(16));
-        panel.setBackground(rounded(CARD, 15, DIVIDER));
+        panel.setPadding(dp(16), dp(14), dp(16), dp(14));
+        panel.setBackground(rounded(CARD, 14, 0));
         return panel;
     }
 
+    // ------------------------------------------------------------ controls
+
+    /** Filled pill button for the main action of a screen. */
     Button action(String label) {
         Button button = new Button(context);
         button.setText(label);
         button.setAllCaps(false);
+        button.setTypeface(MEDIUM);
+        button.setTextSize(14);
         button.setTextColor(BG);
-        button.setBackground(rounded(ACCENT, 10, 0));
-        button.setPadding(dp(12), dp(10), dp(12), dp(10));
+        button.setStateListAnimator(null);
+        button.setBackground(pressable(rounded(ACCENT, 20, 0), 20));
+        button.setMinHeight(dp(40));
+        button.setMinimumHeight(dp(40));
+        button.setPadding(dp(18), 0, dp(18), 0);
         return button;
     }
 
-    /** A selectable chip: filled when selected. */
+    /** Quiet text-only button. */
+    TextView textButton(String label, int color) {
+        TextView v = text(label, 14, color, true);
+        v.setGravity(Gravity.CENTER);
+        v.setMinHeight(dp(40));
+        v.setPadding(dp(12), 0, dp(12), 0);
+        makePressable(v, 20);
+        return v;
+    }
+
+    /** Small selectable pill (filters). */
     TextView chip(String label, boolean selected, int selectedColor, int sp, int vPad) {
         TextView chip = text(label, sp, selected ? BG : WHITE, true);
         chip.setGravity(Gravity.CENTER);
         chip.setMaxLines(1);
-        chip.setPadding(dp(4), dp(vPad), dp(4), dp(vPad));
-        chip.setBackground(rounded(selected ? selectedColor : DIVIDER, 9, 0));
+        chip.setPadding(dp(14), dp(vPad), dp(14), dp(vPad));
+        chip.setBackground(pressable(rounded(selected ? selectedColor : CARD, 16, 0), 16));
+        chip.setFocusable(true);
         return chip;
     }
+
+    Switch toggle(boolean on) {
+        Switch s = new Switch(context);
+        s.setChecked(on);
+        s.setThumbTintList(new ColorStateList(new int[][] {
+                { android.R.attr.state_checked }, {} }, new int[] { WHITE, MUTED }));
+        s.setTrackTintList(new ColorStateList(new int[][] {
+                { android.R.attr.state_checked }, {} }, new int[] { SUCCESS, DIVIDER }));
+        return s;
+    }
+
+    /** Colour of a refresh rate; 0 (manual / inherit) is neutral. */
+    static int rateColor(int hz) {
+        return hz == 120 ? HZ120 : hz == 60 ? HZ60 : DIVIDER;
+    }
+
+    interface RatePick { void onPick(int hz); }
+
+    /**
+     * The refresh-rate switch: [inherit | 60 | 120] in one pill. The chosen
+     * segment fills with its rate's colour.
+     */
+    LinearLayout rateSwitch(String inheritLabel, int current, RatePick onPick) {
+        LinearLayout pill = new LinearLayout(context);
+        pill.setOrientation(LinearLayout.HORIZONTAL);
+        pill.setPadding(dp(3), dp(3), dp(3), dp(3));
+        pill.setBackground(rounded(CARD, 18, DIVIDER));
+        String[] labels = { inheritLabel, "60", "120" };
+        int[] values = { 0, 60, 120 };
+        for (int i = 0; i < values.length; i++) {
+            int hz = values[i];
+            boolean on = current == hz;
+            TextView seg = text(labels[i], hz == 0 ? 12 : 15, on ? (hz == 0 ? WHITE : BG) : MUTED, false);
+            seg.setTypeface(hz == 0 ? MEDIUM : NUMERALS);
+            seg.setGravity(Gravity.CENTER);
+            seg.setMaxLines(1);
+            seg.setMinWidth(dp(hz == 0 ? 62 : 46));
+            seg.setMinHeight(dp(32));
+            seg.setPadding(dp(8), 0, dp(8), 0);
+            seg.setBackground(pressable(on ? rounded(rateColor(hz), 15, 0) : null, 15));
+            seg.setFocusable(true);
+            seg.setContentDescription("Refresh rate " + (hz == 0 ? inheritLabel : hz + " hertz")
+                    + (on ? ", selected" : ""));
+            seg.setOnClickListener(v -> { if (!on) onPick.onPick(hz); });
+            pill.addView(seg, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        return pill;
+    }
+
+    static ColorDrawable clear() { return new ColorDrawable(Color.TRANSPARENT); }
 }
