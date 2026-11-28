@@ -394,11 +394,11 @@ public final class MainActivity extends Activity {
         heading.addView(name, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         TextView more = ui.textButton("Edit", Ui.MUTED);
-        more.setContentDescription("Rename or delete " + category);
+        more.setContentDescription("Rename or delete the group " + category);
         more.setOnClickListener(v -> {
             PopupMenu menu = new PopupMenu(this, more);
             menu.getMenu().add(0, 1, 0, "Rename");
-            menu.getMenu().add(0, 2, 1, "Delete category");
+            menu.getMenu().add(0, 2, 1, "Delete group");
             menu.setOnMenuItemClickListener(item -> {
                 if (item.getItemId() == 1) editCategory(category, null);
                 else confirmRemoveCategory(category);
@@ -431,7 +431,7 @@ public final class MainActivity extends Activity {
     }
 
     private View emptyCategory() {
-        TextView empty = ui.text("Empty. Open an app's details to move it here.", 13, Ui.MUTED, false);
+        TextView empty = ui.text("Empty. Tap an app's name to move it here.", 13, Ui.MUTED, false);
         empty.setPadding(0, ui.dp(8), 0, ui.dp(8));
         empty.setLayoutParams(fullWidth());
         return empty;
@@ -445,8 +445,10 @@ public final class MainActivity extends Activity {
 
     private View appRow(Profile app) {
         String pkg = app.packageName;
-        boolean open = expanded.contains(pkg);
         boolean session = ProfileStore.hasSessionProfile(pkg);
+        List<Profile> games = profiles.gamesOf(pkg);
+        boolean hasDetails = session || !games.isEmpty();
+        boolean open = hasDetails && expanded.contains(pkg);
 
         LinearLayout block = new LinearLayout(this);
         block.setOrientation(LinearLayout.VERTICAL);
@@ -456,12 +458,14 @@ public final class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(ui.dp(60));
         row.setPadding(ui.dp(2), ui.dp(8), 0, ui.dp(8));
-        ui.makePressable(row, 12);
-        row.setContentDescription(app.name + (open ? ", hide details" : ", show details"));
-        row.setOnClickListener(v -> {
-            if (!expanded.add(pkg)) expanded.remove(pkg);
-            refresh(pkg);
-        });
+        if (hasDetails) {
+            ui.makePressable(row, 12);
+            row.setContentDescription(app.name + (open ? ", hide details" : ", show details"));
+            row.setOnClickListener(v -> {
+                if (!expanded.add(pkg)) expanded.remove(pkg);
+                refresh(pkg);
+            });
+        }
 
         ImageView icon = new ImageView(this);
         icons.load(icon, pkg);
@@ -471,25 +475,54 @@ public final class MainActivity extends Activity {
 
         LinearLayout names = new LinearLayout(this);
         names.setOrientation(LinearLayout.VERTICAL);
-        names.addView(ui.singleLine(app.name, 15, Ui.WHITE, true));
-        boolean awake = profiles.bottomSleepEnabled() && profiles.keepAwake(pkg);
-        String sub = session && awake ? "Menu rate, bottom screen stays awake"
-                : session ? "Menu rate" : awake ? "Bottom screen stays awake" : null;
-        if (sub != null) names.addView(ui.singleLine(sub, 12, Ui.MUTED, false));
+        // "RetroArch/Emulators": the group in a slightly grayer colour. Tap for the app menu.
+        String group = profiles.categoryFor(pkg);
+        TextView name = ui.singleLine("", 15, Ui.WHITE, true);
+        android.text.SpannableStringBuilder title = new android.text.SpannableStringBuilder(app.name);
+        if (!group.isEmpty()) {
+            int start = title.length();
+            title.append('/').append(group);
+            title.setSpan(new android.text.style.ForegroundColorSpan(Ui.SOFT), start, title.length(),
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        name.setText(title);
+        name.setPadding(0, ui.dp(2), ui.dp(6), ui.dp(2));
+        ui.makePressable(name, 8);
+        name.setContentDescription(app.name + (group.isEmpty() ? "" : ", group " + group)
+                + ". Open menu");
+        name.setOnClickListener(v -> showAppMenu(app, name));
+        names.addView(name, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        if (session) names.addView(ui.singleLine("Menu rate", 12, Ui.MUTED, false));
         row.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        if (profiles.bottomSleepEnabled()) {
+            // Ticked: the bottom screen never sleeps while this app is open.
+            android.widget.CheckBox awake = new android.widget.CheckBox(this);
+            awake.setText("Keep bottom on");
+            awake.setTextSize(12);
+            awake.setTextColor(Ui.MUTED);
+            awake.setButtonTintList(ColorStateList.valueOf(Ui.ACCENT));
+            awake.setChecked(profiles.keepAwake(pkg));
+            awake.setContentDescription("Keep the bottom screen awake while " + app.name + " is open");
+            awake.setOnCheckedChangeListener((b, on) -> profiles.setKeepAwake(pkg, on));
+            LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ap.rightMargin = ui.dp(10);
+            row.addView(awake, ap);
+        }
         row.addView(ui.rateSwitch("Manual", profiles.rate(app.id), hz -> setRate(pkg, app.id, hz)));
-        TextView chevron = ui.text(open ? "▴" : "▾", 14, Ui.MUTED, false);
+        TextView chevron = ui.text(hasDetails ? (open ? "▴" : "▾") : "", 14, Ui.MUTED, false);
         chevron.setGravity(Gravity.CENTER);
         row.addView(chevron, new LinearLayout.LayoutParams(ui.dp(28), ViewGroup.LayoutParams.WRAP_CONTENT));
         block.addView(row);
 
-        if (open) block.addView(details(app, session));
+        if (open) block.addView(details(app, session, games));
         block.addView(ui.divider(ui.dp(52)));
         return block;
     }
 
-    private View details(Profile app, boolean session) {
+    private View details(Profile app, boolean session, List<Profile> games) {
         String pkg = app.packageName;
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -501,7 +534,6 @@ public final class MainActivity extends Activity {
                     null, ui.rateSwitch("Menu", profiles.rate(gameplay), hz -> setRate(pkg, gameplay, hz)));
         }
 
-        List<Profile> games = profiles.gamesOf(pkg);
         for (Profile game : games) {
             TextView name = ui.singleLine(GameTitles.display(game.name), 14, Ui.WHITE, false);
             name.setContentDescription("Rename " + GameTitles.display(game.name));
@@ -516,45 +548,6 @@ public final class MainActivity extends Activity {
                     hz -> setRate(pkg, game.id, hz)), find);
         }
 
-        if (profiles.bottomSleepEnabled()) {
-            android.widget.CheckBox awake = new android.widget.CheckBox(this);
-            awake.setText("Keep bottom screen awake");
-            awake.setTextColor(Ui.WHITE);
-            awake.setTextSize(14);
-            awake.setButtonTintList(ColorStateList.valueOf(Ui.ACCENT));
-            awake.setChecked(profiles.keepAwake(pkg));
-            awake.setMinHeight(ui.dp(48));
-            awake.setOnCheckedChangeListener((b, on) -> {
-                profiles.setKeepAwake(pkg, on);
-                refresh(pkg);
-            });
-            box.addView(awake);
-        }
-
-        LinearLayout footer = new LinearLayout(this);
-        footer.setGravity(Gravity.CENTER_VERTICAL);
-        footer.setPadding(0, ui.dp(6), 0, 0);
-        String category = profiles.categoryFor(pkg);
-        TextView move = ui.chip(category.isEmpty() ? "Add to category" : category + "  ▾",
-                false, Ui.ACCENT, 13, 8);
-        move.setTextColor(category.isEmpty() ? Ui.MUTED : Ui.WHITE);
-        move.setOnClickListener(v -> showCategoryMenu(pkg, move));
-        footer.addView(move);
-        View space = new View(this);
-        footer.addView(space, new LinearLayout.LayoutParams(0, 1, 1f));
-        TextView remove = ui.textButton("Remove", Ui.MUTED);
-        remove.setContentDescription("Remove " + app.name + " from the list");
-        remove.setOnClickListener(v -> {
-            Set<String> chosen = profiles.selectedApps();
-            chosen.remove(pkg);
-            profiles.setSelectedApps(chosen);
-            expanded.remove(pkg);
-            refresh(pkg);
-            Toast.makeText(this, app.name + " removed. Add it again with Choose apps.",
-                    Toast.LENGTH_SHORT).show();
-        });
-        footer.addView(remove);
-        box.addView(footer);
         return box;
     }
 
@@ -636,19 +629,19 @@ public final class MainActivity extends Activity {
 
     // ------------------------------------------------------------ categories
 
-    /** New category (optionally moving an app into it) or rename. */
+    /** New group (optionally moving an app into it) or rename. */
     private void editCategory(String current, String movePkg) {
         boolean rename = current != null;
         EditText field = new EditText(this);
         field.setSingleLine(true);
-        field.setHint("Category name");
+        field.setHint("Group name");
         field.setFilters(new android.text.InputFilter[] { new android.text.InputFilter.LengthFilter(32) });
         if (rename) {
             field.setText(current);
             field.setSelection(current.length());
         }
         AlertDialog dialog = new AlertDialog.Builder(this)
-                .setTitle(rename ? "Rename category" : "New category")
+                .setTitle(rename ? "Rename group" : "New group")
                 .setView(padded(field))
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton(rename ? "Save" : "Create", null)
@@ -661,7 +654,10 @@ public final class MainActivity extends Activity {
                 return;
             }
             if (rename && collapsedCategories.remove(current)) collapsedCategories.add(next);
-            if (movePkg != null) profiles.setCategory(movePkg, next);
+            if (movePkg != null) {
+                expanded.remove(movePkg);   // moving closes the dropdown
+                profiles.setCategory(movePkg, next);
+            }
             dialog.dismiss();
             refresh(null);
         }));
@@ -680,20 +676,39 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
-    private void showCategoryMenu(String pkg, View anchor) {
+    /** Tap on an app's name: groups and remove. */
+    private void showAppMenu(Profile app, View anchor) {
+        String pkg = app.packageName;
         PopupMenu menu = new PopupMenu(this, anchor);
+        android.view.Menu items = menu.getMenu();
+        final int newGroupId = 2, leaveGroupId = 3, removeId = 4, firstGroupId = 100;
         String current = profiles.categoryFor(pkg);
-        List<String> categories = profiles.categories();
-        for (int i = 0; i < categories.size(); i++)
-            if (!categories.get(i).equals(current)) menu.getMenu().add(0, i + 1, i + 1, categories.get(i));
-        menu.getMenu().add(0, categories.size() + 1, categories.size() + 1, "New category…");
-        if (!current.isEmpty())
-            menu.getMenu().add(0, 0, categories.size() + 2, "Remove from " + current);
+        List<String> groups = profiles.categories();
+        for (int i = 0; i < groups.size(); i++)
+            if (!groups.get(i).equals(current))
+                items.add(1, firstGroupId + i, i, "Move to " + groups.get(i));
+        items.add(1, newGroupId, groups.size(), "New group…");
+        if (!current.isEmpty()) items.add(1, leaveGroupId, groups.size() + 1, "Remove from " + current);
+        items.add(2, removeId, 0, "Remove from list");
         menu.setOnMenuItemClickListener(item -> {
             int id = item.getItemId();
-            if (id == categories.size() + 1) editCategory(null, pkg);
-            else {
-                profiles.setCategory(pkg, id == 0 ? "" : categories.get(id - 1));
+            if (id == newGroupId) {
+                editCategory(null, pkg);
+            } else if (id == leaveGroupId) {
+                expanded.remove(pkg);
+                profiles.setCategory(pkg, "");
+                refresh(pkg);
+            } else if (id == removeId) {
+                Set<String> chosen = profiles.selectedApps();
+                chosen.remove(pkg);
+                profiles.setSelectedApps(chosen);
+                expanded.remove(pkg);
+                refresh(pkg);
+                Toast.makeText(this, app.name + " removed. Add it again with Choose apps.",
+                        Toast.LENGTH_SHORT).show();
+            } else if (id >= firstGroupId) {
+                expanded.remove(pkg);   // moving closes the dropdown
+                profiles.setCategory(pkg, groups.get(id - firstGroupId));
                 refresh(pkg);
             }
             return true;

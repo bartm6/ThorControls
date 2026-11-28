@@ -29,6 +29,7 @@ final class Ui {
     static final int DIVIDER = Color.rgb(0x23, 0x27, 0x2D);   // hairlines, idle controls
     static final int WHITE = Color.rgb(0xEC, 0xEF, 0xF3);     // primary text
     static final int MUTED = Color.rgb(0x8A, 0x92, 0x9C);     // secondary text
+    static final int SOFT = Color.rgb(0xA6, 0xAD, 0xB6);      // the /group after an app's name
     static final int HZ60 = Color.rgb(0x7F, 0xB2, 0xFF);      // 60 Hz, also the UI accent
     static final int HZ120 = Color.rgb(0xFF, 0xB5, 0x47);     // 120 Hz
     static final int ACCENT = HZ60;

@@ -102,7 +102,7 @@ final class SettingsSheet {
         if (on) {
             TextView value = ui.text(shortSeconds(profiles.bottomSleepSeconds()), 15, Ui.ACCENT, true);
             row("Sleep after", null, value, this::editSleepSeconds);
-            note("To keep it awake for a game, open the game's details in your list and tick Keep bottom screen awake.");
+            note("To keep it awake for a game, tick Keep bottom on next to it in your list.");
             if (!isMonitoringEnabled(activity))
                 note("Needs App detection, below.");
         }
