@@ -20,6 +20,8 @@ import java.util.Set;
  *   category.<package>       string   category of an app
  *   games                    set      detected game profile ids
  *   game.name.<profile>      string   title of a detected game
+ *   bottom.sleep.enabled     boolean  black out the bottom screen when not touched
+ *   bottom.sleep.seconds     int      seconds without a touch before it sleeps
  *
  * Profile ids: app:<pkg> (the app / menu), play:<pkg> (emulator gameplay
  * default) and game:<pkg>:<key> (one detected game).
@@ -34,6 +36,11 @@ final class ProfileStore {
     private static final String CATEGORY = "category.";
     private static final String GAMES = "games";
     private static final String GAME_NAME = "game.name.";
+    static final String BOTTOM_SLEEP_ENABLED = "bottom.sleep.enabled";
+    static final String BOTTOM_SLEEP_SECONDS = "bottom.sleep.seconds";
+    static final int MIN_SLEEP_SECONDS = 5;
+    static final int MAX_SLEEP_SECONDS = 86_400;
+    static final int DEFAULT_SLEEP_SECONDS = 60;
 
     private static final int MAX_CATEGORY_LENGTH = 32;
     private static final String DROIDDECK_STEAM = "game:com.droiddeck.launcher:steam-";
@@ -75,6 +82,25 @@ final class ProfileStore {
     boolean enabled() { return p.getBoolean(MONITOR_ENABLED, true); }
 
     void setEnabled(boolean enabled) { p.edit().putBoolean(MONITOR_ENABLED, enabled).apply(); }
+
+    // ---------------------------------------------- bottom screen sleep
+
+    boolean bottomSleepEnabled() { return p.getBoolean(BOTTOM_SLEEP_ENABLED, false); }
+
+    void setBottomSleepEnabled(boolean enabled) {
+        p.edit().putBoolean(BOTTOM_SLEEP_ENABLED, enabled).apply();
+    }
+
+    int bottomSleepSeconds() {
+        int seconds = p.getInt(BOTTOM_SLEEP_SECONDS, DEFAULT_SLEEP_SECONDS);
+        return Math.max(MIN_SLEEP_SECONDS, Math.min(MAX_SLEEP_SECONDS, seconds));
+    }
+
+    void setBottomSleepSeconds(int seconds) {
+        if (seconds < MIN_SLEEP_SECONDS || seconds > MAX_SLEEP_SECONDS)
+            throw new IllegalArgumentException("Unsupported sleep time");
+        p.edit().putInt(BOTTOM_SLEEP_SECONDS, seconds).apply();
+    }
 
     // ---------------------------------------------------- selected apps
 

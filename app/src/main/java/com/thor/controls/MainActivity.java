@@ -58,6 +58,7 @@ public final class MainActivity extends Activity {
     private IconCache icons;
     private Switch power;
     private LinearLayout permissionsPanel;
+    private LinearLayout sleepPanel;
     private final RowAdapter adapter = new RowAdapter();
     private final List<Row> rows = new ArrayList<>();
     /** Built card rows by row key; dropped when one of their apps changes. */
@@ -112,6 +113,10 @@ public final class MainActivity extends Activity {
         permissionsPanel = new LinearLayout(this);
         permissionsPanel.setOrientation(LinearLayout.VERTICAL);
         list.addHeaderView(permissionsPanel, null, false);
+        sleepPanel = new LinearLayout(this);
+        sleepPanel.setOrientation(LinearLayout.VERTICAL);
+        sleepPanel.setPadding(0, ui.dp(10), 0, 0);
+        list.addHeaderView(sleepPanel, null, false);
         list.setAdapter(adapter);
         root.addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -126,6 +131,7 @@ public final class MainActivity extends Activity {
         cardCache.clear();
         showPower(profiles.enabled());
         drawPermissions();
+        drawSleepSettings();
         rebuildRows();
         updater.onResume();
     }
@@ -157,6 +163,7 @@ public final class MainActivity extends Activity {
                                 SettingsBackup.restoreFrom(this, data.getData());
                                 profiles = new ProfileStore(this);
                                 showPower(profiles.enabled());
+                                drawSleepSettings();
                                 refresh(null);
                                 Toast.makeText(this, "Settings restored", Toast.LENGTH_LONG).show();
                             } catch (Exception e) {
@@ -683,6 +690,99 @@ public final class MainActivity extends Activity {
             return true;
         });
         menu.show();
+    }
+
+    // ------------------------------------------------------------ bottom screen sleep
+
+    private void drawSleepSettings() {
+        sleepPanel.removeAllViews();
+        boolean enabled = profiles.bottomSleepEnabled();
+        LinearLayout card = ui.card();
+
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(ui.text("Bottom screen sleep", 16, Ui.WHITE, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch toggle = new Switch(this);
+        toggle.setChecked(enabled);
+        toggle.setText(enabled ? "On" : "Off");
+        toggle.setTextColor(enabled ? Ui.SUCCESS : Ui.MUTED);
+        toggle.setContentDescription("Bottom screen sleep");
+        toggle.setOnCheckedChangeListener((button, on) -> {
+            profiles.setBottomSleepEnabled(on);
+            if (on && !isMonitoringEnabled())
+                Toast.makeText(this, "Also enable App detection under Permissions",
+                        Toast.LENGTH_LONG).show();
+            drawSleepSettings();
+        });
+        top.addView(toggle);
+        card.addView(top);
+
+        int seconds = profiles.bottomSleepSeconds();
+        TextView info = ui.text("Turns the bottom screen black after " + formatSeconds(seconds)
+                + " without a touch. Double-tap it to wake it.", 13, Ui.MUTED, false);
+        info.setPadding(0, ui.dp(6), 0, ui.dp(10));
+        card.addView(info);
+
+        TextView time = ui.chip("After " + formatSeconds(seconds) + "  ▾", false, Ui.ACCENT, 13, 10);
+        time.setTextColor(Ui.ACCENT);
+        time.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
+        time.setContentDescription("Change bottom screen sleep time");
+        time.setOnClickListener(v -> editSleepSeconds());
+        card.addView(time, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sleepPanel.addView(card, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private void editSleepSeconds() {
+        EditText field = new EditText(this);
+        field.setSingleLine(true);
+        field.setInputType(InputType.TYPE_CLASS_NUMBER);
+        field.setHint("Seconds");
+        String current = String.valueOf(profiles.bottomSleepSeconds());
+        field.setText(current);
+        field.setSelection(current.length());
+        LinearLayout wrapper = new LinearLayout(this);
+        wrapper.setPadding(ui.dp(16), 0, ui.dp(16), 0);
+        wrapper.addView(field, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Seconds without a touch")
+                .setView(wrapper)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(v -> {
+                    int value;
+                    try {
+                        value = Integer.parseInt(field.getText().toString().trim());
+                    } catch (NumberFormatException e) {
+                        value = -1;
+                    }
+                    if (value < ProfileStore.MIN_SLEEP_SECONDS || value > ProfileStore.MAX_SLEEP_SECONDS) {
+                        field.setError("Enter " + ProfileStore.MIN_SLEEP_SECONDS + " to "
+                                + ProfileStore.MAX_SLEEP_SECONDS + " seconds");
+                        return;
+                    }
+                    profiles.setBottomSleepSeconds(value);
+                    dialog.dismiss();
+                    drawSleepSettings();
+                }));
+        dialog.show();
+    }
+
+    /** 45 → "45 seconds", 90 → "90 seconds (1 min 30 s)". */
+    private static String formatSeconds(int seconds) {
+        String text = seconds + (seconds == 1 ? " second" : " seconds");
+        if (seconds < 60) return text;
+        int minutes = seconds / 60;
+        int rest = seconds % 60;
+        String longer = minutes >= 60
+                ? (minutes / 60) + " h" + (minutes % 60 > 0 ? " " + (minutes % 60) + " min" : "")
+                : minutes + " min" + (rest > 0 ? " " + rest + " s" : "");
+        return text + " (" + longer + ")";
     }
 
     // ------------------------------------------------------------ permissions

@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 public final class AppMonitorService extends AccessibilityService {
     private ProfileStore profiles;
     private RateController rates;
+    private BottomScreenSleeper sleeper;
     private String activeId;
     private String activePkg;
     private String activeGameId;
@@ -51,7 +52,10 @@ public final class AppMonitorService extends AccessibilityService {
         // The bottom display can disappear during TOP-only mode or sleep.
         // Resume a profile only after the dual-screen mode has settled.
         displayModeObserver = new ContentObserver(main) {
-            @Override public void onChange(boolean selfChange) { scheduleRateRefresh(); }
+            @Override public void onChange(boolean selfChange) {
+                scheduleRateRefresh();
+                if (sleeper != null) sleeper.refresh();
+            }
         };
         getContentResolver().registerContentObserver(
                 Settings.System.getUriFor(RateController.DUAL_SCREEN_MODE),
@@ -59,6 +63,7 @@ public final class AppMonitorService extends AccessibilityService {
         screenReceiver = new BroadcastReceiver() {
             @Override public void onReceive(Context context, Intent intent) {
                 scheduleRateRefresh();
+                if (sleeper != null) sleeper.refresh();
             }
         };
         IntentFilter screenEvents = new IntentFilter();
@@ -73,6 +78,11 @@ public final class AppMonitorService extends AccessibilityService {
         profileListener = (p, key) -> {
             if (ProfileStore.MONITOR_ENABLED.equals(key)) {
                 main.post(this::syncEnabledState);
+                return;
+            }
+            if (ProfileStore.BOTTOM_SLEEP_ENABLED.equals(key)
+                    || ProfileStore.BOTTOM_SLEEP_SECONDS.equals(key)) {
+                if (sleeper != null) sleeper.settingsChanged();
                 return;
             }
             if (ProfileStore.SELECTED.equals(key)) {
@@ -90,6 +100,8 @@ public final class AppMonitorService extends AccessibilityService {
             }
         };
         profiles.preferences().registerOnSharedPreferenceChangeListener(profileListener);
+        sleeper = new BottomScreenSleeper(this, profiles);
+        sleeper.start();
         if (!profiles.enabled()) {
             rates.relinquish();
         } else {
@@ -168,12 +180,17 @@ public final class AppMonitorService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        if (event == null || profiles == null || !profiles.enabled()) return;
+        if (event == null || profiles == null) return;
+        int displayId = Build.VERSION.SDK_INT >= 33 ? event.getDisplayId() : -1;
+        if (displayId > Display.DEFAULT_DISPLAY) {
+            // An app opened or changed on the bottom screen: it is in use.
+            if (sleeper != null) sleeper.onActivity();
+            return;
+        }
+        if (!profiles.enabled()) return;
         int type = event.getEventType();
         if (type != AccessibilityEvent.TYPE_WINDOWS_CHANGED
                 && type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
-        int displayId = Build.VERSION.SDK_INT >= 33 ? event.getDisplayId() : -1;
-        if (displayId > Display.DEFAULT_DISPLAY) return;
 
         WindowTarget target = null;
         if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
@@ -393,6 +410,10 @@ public final class AppMonitorService extends AccessibilityService {
         if (cleaned) return;
         cleaned = true;
         main.removeCallbacks(resumeRates);
+        if (sleeper != null) {
+            sleeper.stop();
+            sleeper = null;
+        }
         if (displayModeObserver != null) {
             getContentResolver().unregisterContentObserver(displayModeObserver);
             displayModeObserver = null;
