@@ -30,6 +30,7 @@ final class Ui {
     static final int WHITE = Color.rgb(0xEC, 0xEF, 0xF3);     // primary text
     static final int MUTED = Color.rgb(0x8A, 0x92, 0x9C);     // secondary text
     static final int SOFT = Color.rgb(0xA6, 0xAD, 0xB6);      // the /group after an app's name
+    static final int TOGGLE_ON = Color.rgb(0x3A, 0x40, 0x48); // filled on/off pill
     static final int HZ60 = Color.rgb(0x7F, 0xB2, 0xFF);      // 60 Hz, also the UI accent
     static final int HZ120 = Color.rgb(0xFF, 0xB5, 0x47);     // 120 Hz
     static final int ACCENT = HZ60;
@@ -205,6 +206,28 @@ final class Ui {
             pill.addView(seg, new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         }
+        return pill;
+    }
+
+    /**
+     * An on/off option in the same pill style as the rate switch. On: filled,
+     * with a tick, so it reads as something switched on.
+     */
+    LinearLayout togglePill(String label, boolean on, String description, Runnable onToggle) {
+        LinearLayout pill = new LinearLayout(context);
+        pill.setPadding(dp(3), dp(3), dp(3), dp(3));
+        pill.setBackground(rounded(CARD, 18, DIVIDER));
+        TextView seg = text((on ? "✓ " : "") + label, 12, on ? WHITE : MUTED, true);
+        seg.setGravity(Gravity.CENTER);
+        seg.setMaxLines(1);
+        seg.setMinHeight(dp(32));
+        seg.setPadding(dp(12), 0, dp(12), 0);
+        seg.setBackground(pressable(on ? rounded(TOGGLE_ON, 15, 0) : null, 15));
+        seg.setFocusable(true);
+        seg.setContentDescription(description + (on ? ", on" : ", off"));
+        seg.setOnClickListener(v -> onToggle.run());
+        pill.addView(seg, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return pill;
     }
 

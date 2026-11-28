@@ -497,19 +497,17 @@ public final class MainActivity extends Activity {
         row.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
         if (profiles.bottomSleepEnabled()) {
-            // Ticked: the bottom screen never sleeps while this app is open.
-            android.widget.CheckBox awake = new android.widget.CheckBox(this);
-            awake.setText("Keep bottom on");
-            awake.setTextSize(12);
-            awake.setTextColor(Ui.MUTED);
-            awake.setButtonTintList(ColorStateList.valueOf(Ui.ACCENT));
-            awake.setChecked(profiles.keepAwake(pkg));
-            awake.setContentDescription("Keep the bottom screen awake while " + app.name + " is open");
-            awake.setOnCheckedChangeListener((b, on) -> profiles.setKeepAwake(pkg, on));
-            LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(
+            // On: the bottom screen never sleeps while this app is open.
+            boolean awake = profiles.keepAwake(pkg);
+            LinearLayout sleepOff = ui.togglePill("Sleep off", awake,
+                    "Bottom screen sleep off while " + app.name + " is open", () -> {
+                        profiles.setKeepAwake(pkg, !awake);
+                        refresh(pkg);
+                    });
+            LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            ap.rightMargin = ui.dp(10);
-            row.addView(awake, ap);
+            sp.rightMargin = ui.dp(8);
+            row.addView(sleepOff, sp);
         }
         row.addView(ui.rateSwitch("Manual", profiles.rate(app.id), hz -> setRate(pkg, app.id, hz)));
         TextView chevron = ui.text(hasDetails ? (open ? "▴" : "▾") : "", 14, Ui.MUTED, false);
