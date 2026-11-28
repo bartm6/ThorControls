@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">ThorControls</string>
-    <string name="accessibility_description">Detects the foreground app and, where available, its window title on the Thor upper screen. RetroArch game detection queries its local status interface only while RetroArch is open. No keystrokes, screen content capture, or remote servers.</string>
+    <string name="accessibility_description">Detects the app on the Thor\'s top screen to set its refresh rate. Optional: notices touches on the bottom screen (Bottom screen sleep) and reacts to the one button you choose (Swap screens); every other button is passed on untouched and nothing is recorded or sent anywhere. RetroArch game detection queries its local status interface only while RetroArch is open. No screen content capture, no remote servers.</string>
 </resources>

@@ -6,16 +6,12 @@ import android.content.SharedPreferences;
 import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.HandlerThread;
-import android.os.IBinder;
-import android.os.Parcel;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
 
-import java.lang.reflect.Method;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -336,36 +332,5 @@ final class RateController {
     /** One-time grant of our own DUMP permission (DroidDeck detection). Background thread. */
     static boolean grantOwnDumpPermission() {
         return ThorBridge.run("pm grant com.thor.controls android.permission.DUMP");
-    }
-
-    /** AYN's built-in privileged command service; only fixed commands are sent. */
-    private static final class ThorBridge {
-        private static IBinder service;
-
-        static synchronized boolean run(String command) {
-            try {
-                if (service == null || !service.isBinderAlive()) {
-                    Method get = Class.forName("android.os.ServiceManager")
-                            .getDeclaredMethod("getService", String.class);
-                    service = (IBinder) get.invoke(null, "PServerBinder");
-                }
-                if (service == null) return false;
-                Parcel data = Parcel.obtain();
-                Parcel reply = Parcel.obtain();
-                try {
-                    data.writeStringArray(new String[] {command, "1"});
-                    if (!service.transact(0, data, reply, 0)) return false;
-                    byte[] out = reply.createByteArray();
-                    String text = out == null ? "" : new String(out, StandardCharsets.UTF_8);
-                    return !text.toLowerCase(Locale.ROOT).contains("permission denied");
-                } finally {
-                    reply.recycle();
-                    data.recycle();
-                }
-            } catch (Exception | LinkageError e) {
-                Log.w(TAG, "AYN bridge unavailable: " + command, e);
-                return false;
-            }
-        }
     }
 }

@@ -59,6 +59,7 @@ public final class MainActivity extends Activity {
     private Switch power;
     private LinearLayout permissionsPanel;
     private LinearLayout sleepPanel;
+    private LinearLayout swapPanel;
     private final RowAdapter adapter = new RowAdapter();
     private final List<Row> rows = new ArrayList<>();
     /** Built card rows by row key; dropped when one of their apps changes. */
@@ -117,6 +118,10 @@ public final class MainActivity extends Activity {
         sleepPanel.setOrientation(LinearLayout.VERTICAL);
         sleepPanel.setPadding(0, ui.dp(10), 0, 0);
         list.addHeaderView(sleepPanel, null, false);
+        swapPanel = new LinearLayout(this);
+        swapPanel.setOrientation(LinearLayout.VERTICAL);
+        swapPanel.setPadding(0, ui.dp(10), 0, 0);
+        list.addHeaderView(swapPanel, null, false);
         list.setAdapter(adapter);
         root.addView(list, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -132,6 +137,7 @@ public final class MainActivity extends Activity {
         showPower(profiles.enabled());
         drawPermissions();
         drawSleepSettings();
+        drawSwapSettings();
         rebuildRows();
         updater.onResume();
     }
@@ -164,6 +170,7 @@ public final class MainActivity extends Activity {
                                 profiles = new ProfileStore(this);
                                 showPower(profiles.enabled());
                                 drawSleepSettings();
+                                drawSwapSettings();
                                 refresh(null);
                                 Toast.makeText(this, "Settings restored", Toast.LENGTH_LONG).show();
                             } catch (Exception e) {
@@ -783,6 +790,131 @@ public final class MainActivity extends Activity {
                 ? (minutes / 60) + " h" + (minutes % 60 > 0 ? " " + (minutes % 60) + " min" : "")
                 : minutes + " min" + (rest > 0 ? " " + rest + " s" : "");
         return text + " (" + longer + ")";
+    }
+
+    // ------------------------------------------------------------ swap screens
+
+    private void drawSwapSettings() {
+        swapPanel.removeAllViews();
+        boolean enabled = profiles.swapEnabled();
+        int key = profiles.swapKey();
+        boolean longPress = profiles.swapLongPress();
+        LinearLayout card = ui.card();
+
+        LinearLayout top = new LinearLayout(this);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(ui.text("Swap screens", 16, Ui.WHITE, true),
+                new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        Switch toggle = new Switch(this);
+        toggle.setChecked(enabled);
+        toggle.setText(enabled ? "On" : "Off");
+        toggle.setTextColor(enabled ? Ui.SUCCESS : Ui.MUTED);
+        toggle.setContentDescription("Swap screens");
+        toggle.setOnCheckedChangeListener((button, on) -> {
+            profiles.setSwapEnabled(on);
+            if (on && !isMonitoringEnabled())
+                Toast.makeText(this, "Also enable App detection under Permissions",
+                        Toast.LENGTH_LONG).show();
+            if (on && profiles.swapKey() == 0) recordSwapButton();
+            drawSwapSettings();
+        });
+        top.addView(toggle);
+        card.addView(top);
+
+        TextView info = ui.text("Moves the app on the top screen to the bottom screen and the "
+                + "bottom screen's app to the top.", 13, Ui.MUTED, false);
+        info.setPadding(0, ui.dp(6), 0, ui.dp(10));
+        card.addView(info);
+
+        TextView button = ui.chip(key == 0 ? "Set button  ▾" : "Button: " + keyName(key) + "  ▾",
+                false, Ui.ACCENT, 13, 10);
+        button.setTextColor(Ui.ACCENT);
+        button.setPadding(ui.dp(14), ui.dp(10), ui.dp(14), ui.dp(10));
+        button.setContentDescription("Choose the swap button");
+        button.setOnClickListener(v -> recordSwapButton());
+        card.addView(button, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        LinearLayout press = new LinearLayout(this);
+        press.setPadding(0, ui.dp(10), 0, 0);
+        TextView shortChip = ui.chip("Short press", !longPress, Ui.ACCENT, 12, 10);
+        TextView longChip = ui.chip("Long press", longPress, Ui.ACCENT, 12, 10);
+        shortChip.setOnClickListener(v -> {
+            profiles.setSwapLongPress(false);
+            drawSwapSettings();
+        });
+        longChip.setOnClickListener(v -> {
+            profiles.setSwapLongPress(true);
+            drawSwapSettings();
+        });
+        press.addView(shortChip, weighted(0));
+        press.addView(longChip, weighted(1));
+        card.addView(press);
+
+        TextView mode = ui.text(longPress
+                ? "Hold the button for half a second to swap. A quick press still works as normal."
+                : "One press swaps. The button does nothing else while this is on.",
+                12, Ui.MUTED, false);
+        mode.setPadding(0, ui.dp(8), 0, 0);
+        card.addView(mode);
+
+        Button test = ui.action("Swap now");
+        test.setOnClickListener(v -> {
+            ScreenSwapper swapper = ScreenSwapper.current();
+            if (swapper == null) {
+                Toast.makeText(this, "Enable App detection under Permissions first",
+                        Toast.LENGTH_LONG).show();
+            } else swapper.swap();
+        });
+        LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tp.topMargin = ui.dp(12);
+        card.addView(test, tp);
+        swapPanel.addView(card, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    /** Waits for the next button press and saves it as the swap button. */
+    private void recordSwapButton() {
+        TextView message = ui.text("Press the button you want to use for Swap screens.\n\n"
+                + "Back cancels.", 15, Ui.WHITE, false);
+        message.setPadding(ui.dp(24), ui.dp(16), ui.dp(24), ui.dp(8));
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Choose a button")
+                .setView(message)
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton(profiles.swapKey() == 0 ? null : "Remove button", (d, w) -> {
+                    profiles.setSwapKey(0);
+                    drawSwapSettings();
+                })
+                .create();
+        ScreenSwapper.Recorder save = keyCode -> {
+            if (!dialog.isShowing()) return;
+            profiles.setSwapKey(keyCode);
+            dialog.dismiss();
+            Toast.makeText(this, "Swap button: " + keyName(keyCode), Toast.LENGTH_SHORT).show();
+            drawSwapSettings();
+        };
+        // The service sees every button first; the dialog is a fallback if it is off.
+        dialog.setOnKeyListener((d, keyCode, event) -> {
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK) return false;
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+                save.onButton(keyCode);
+            return true;
+        });
+        dialog.setOnShowListener(d -> ScreenSwapper.startRecording(save));
+        dialog.setOnDismissListener(d -> ScreenSwapper.stopRecording());
+        dialog.show();
+    }
+
+    /** KEYCODE_BUTTON_L1 -> "L1", KEYCODE_VOLUME_UP -> "Volume up". */
+    private static String keyName(int keyCode) {
+        String name = android.view.KeyEvent.keyCodeToString(keyCode);
+        if (name.startsWith("KEYCODE_")) name = name.substring(8);
+        if (name.startsWith("BUTTON_")) name = name.substring(7);
+        name = name.replace('_', ' ').toLowerCase(Locale.ROOT);
+        if (name.length() <= 3) return name.toUpperCase(Locale.ROOT);
+        return Character.toUpperCase(name.charAt(0)) + name.substring(1);
     }
 
     // ------------------------------------------------------------ permissions

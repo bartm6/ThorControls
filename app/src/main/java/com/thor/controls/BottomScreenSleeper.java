@@ -173,7 +173,8 @@ final class BottomScreenSleeper implements DisplayManager.DisplayListener {
         }
     }
 
-    private void wake() {
+    /** Removes the black layer (if any) and restarts the countdown. */
+    void wake() {
         removeCurtain();
         restartTimer();
         Log.i(TAG, "Bottom screen awake");
