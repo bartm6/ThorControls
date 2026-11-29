@@ -90,7 +90,7 @@ refresh-rate setting.
 
 ### Bottom screen sleep
 
-Turn it on in **Settings → Bottom screen**, then set **Sleep after** to any
+Turn on **Settings → Bottom screen → Sleep when idle**, then set **Sleep after** to any
 number of seconds from 5 to 86,400.
 
 - After that long without a touch, the bottom screen turns black. It's an OLED
@@ -127,10 +127,8 @@ button (**Start** or **Back**) and how long to hold it (0.8, 1.2 or 1.6 s;
 - Only the default launchers stay put; any other app (ES-DE too) moves. If a
   screen has no app, there's nothing to move there; nothing pops up.
 - AYN's bottom-screen panel (rates, temperatures; the AYN button opens it)
-  never blocks a move: the app behind it moves. When an app moves to the bottom
-  screen, the panel is closed so the app shows. ThorControls closes it with Back
-  on the bottom screen, and only while the panel is open and has the focus, so
-  the app itself never gets that Back.
+  never blocks a move: the app behind it moves. The panel itself stays open;
+  close it with the AYN button.
 - Moving an app to the bottom screen wakes it (or switches it on in top-only
   mode). Moving an app up never wakes the bottom screen.
 - With gestures off, button presses don't pass through ThorControls at all.
@@ -158,8 +156,8 @@ Settings shows when it last ran.
 
 ### Backup
 
-**Settings → Back up settings** saves your apps, groups, rates and
-settings to a JSON file. **Restore settings** loads one.
+**Settings → App → Settings file → Back up** saves your apps, groups, rates and
+settings to a JSON file. **Restore** loads one.
 
 ## How it works
 

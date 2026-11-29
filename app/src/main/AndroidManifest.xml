@@ -7,8 +7,6 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Only used when the user taps Check for updates to install a GitHub APK. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- Bring an app moved to the bottom screen in front of AYN's panel. -->
-    <uses-permission android:name="android.permission.REORDER_TASKS" />
     <!-- Resolve labels/icons for launchable apps the accessibility service observes. -->
     <queries>
         <intent>
