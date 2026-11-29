@@ -84,6 +84,7 @@ final class SettingsSheet {
         if (body == null) return;
         body.removeAllViews();
         drawBottomScreen();
+        drawCharging();
         drawPermissions();
         drawApp();
     }
@@ -156,6 +157,41 @@ final class SettingsSheet {
         if (m > 0) out.append(out.length() > 0 ? " " : "").append(m).append(" min");
         if (s > 0) out.append(out.length() > 0 ? " " : "").append(s).append(" s");
         return out.toString();
+    }
+
+    // ------------------------------------------------------------ charging
+
+    private void drawCharging() {
+        body.addView(ui.heading("Charging"));
+        boolean on = profiles.chargeFixEnabled();
+        TextView toggle = ui.onOff(on);
+        toggle.setContentDescription("Fix charging loop");
+        toggle.setOnClickListener(v -> {
+            profiles.setChargeFixEnabled(!on);
+            refresh();
+        });
+        row("Fix charging loop", "If the charger keeps connecting and disconnecting, Charging "
+                + "separation is switched off and on again automatically. Your setting is put back.",
+                toggle, null);
+
+        long last = profiles.chargeFixLast();
+        String when = last == 0 ? "Hasn't run yet."
+                : "Last run " + android.text.format.DateUtils.getRelativeTimeSpanString(last,
+                        System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS) + ".";
+        TextView run = ui.textButton("Run now", Ui.ACCENT);
+        run.setOnClickListener(v -> {
+            ChargingLoopGuard guard = ChargingLoopGuard.current();
+            if (guard == null) {
+                android.widget.Toast.makeText(activity, "Turn on App detection first, below",
+                        android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
+            guard.fixNow();
+            android.widget.Toast.makeText(activity, "Fixing… this takes up to a minute",
+                    android.widget.Toast.LENGTH_SHORT).show();
+        });
+        row("Fix it now", when, run, null);
+        if (on && !isMonitoringEnabled(activity)) note("Needs App detection, below.");
     }
 
     // ------------------------------------------------------------ permissions

@@ -333,6 +333,11 @@ final class RateController {
 
     // --------------------------------------------------------- bridge
 
+    /** AYN's "Charging separation" switch (0 = off, 1 = on). Background thread. */
+    static boolean setChargingSeparation(boolean on) {
+        return ThorBridge.run("settings put system " + ChargingLoopGuard.SETTING + " " + (on ? 1 : 0));
+    }
+
     /** One-time grant of our own DUMP permission (DroidDeck detection). Background thread. */
     static boolean grantOwnDumpPermission() {
         return ThorBridge.run("pm grant com.thor.controls android.permission.DUMP");

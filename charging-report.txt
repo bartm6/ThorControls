@@ -1,0 +1,39 @@
+﻿system  after   is_charging_separation=1
+system  before  is_charging_separation=0
+props  after   [cache_key.is_compat_change_enabled]: [4796710645802645619]
+props  after   [cache_key.package_info]: [4796710645802645620]
+props  before  [cache_key.is_compat_change_enabled]: [4796710645802645535]
+props  before  [cache_key.package_info]: [4796710645802645618]
+
+--- battery before ---
+Current Battery Service state:
+  AC powered: false
+  USB powered: false
+  Wireless powered: false
+  Max charging current: 0
+  Max charging voltage: 0
+  Charge counter: 6057495
+  status: 3
+  health: 2
+  present: true
+  level: 98
+  scale: 100
+  voltage: 4321
+  temperature: 250
+  technology: Li-ion
+--- battery after ---
+Current Battery Service state:
+  AC powered: false
+  USB powered: false
+  Wireless powered: false
+  Max charging current: 0
+  Max charging voltage: 0
+  Charge counter: 6057495
+  status: 3
+  health: 2
+  present: true
+  level: 98
+  scale: 100
+  voltage: 4321
+  temperature: 250
+  technology: Li-ion

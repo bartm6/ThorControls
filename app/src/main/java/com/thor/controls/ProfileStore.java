@@ -23,6 +23,8 @@ import java.util.Set;
  *   bottom.sleep.enabled     boolean  black out the bottom screen when not touched
  *   bottom.sleep.seconds     int      seconds without a touch before it sleeps
  *   awake.<package>          boolean  keep the bottom screen awake while this app is open
+ *   charge.fix.enabled       boolean  break charger connect/disconnect loops automatically
+ *   charge.fix.last          long     when the charging fix last ran (wall clock ms)
  *
  * Profile ids: app:<pkg> (the app / menu), play:<pkg> (emulator gameplay
  * default) and game:<pkg>:<key> (one detected game).
@@ -43,6 +45,8 @@ final class ProfileStore {
     static final int MAX_SLEEP_SECONDS = 86_400;
     static final int DEFAULT_SLEEP_SECONDS = 60;
     static final String AWAKE = "awake.";
+    static final String CHARGE_FIX = "charge.fix.enabled";
+    private static final String CHARGE_FIX_LAST = "charge.fix.last";
 
     private static final int MAX_CATEGORY_LENGTH = 32;
     private static final String DROIDDECK_STEAM = "game:com.droiddeck.launcher:steam-";
@@ -113,6 +117,16 @@ final class ProfileStore {
         if (awake) p.edit().putBoolean(AWAKE + pkg, true).apply();
         else p.edit().remove(AWAKE + pkg).apply();
     }
+
+    // ---------------------------------------------------------- charging
+
+    boolean chargeFixEnabled() { return p.getBoolean(CHARGE_FIX, false); }
+
+    void setChargeFixEnabled(boolean on) { p.edit().putBoolean(CHARGE_FIX, on).apply(); }
+
+    long chargeFixLast() { return p.getLong(CHARGE_FIX_LAST, 0L); }
+
+    void setChargeFixLast(long when) { p.edit().putLong(CHARGE_FIX_LAST, when).apply(); }
 
     // ---------------------------------------------------- selected apps
 

@@ -28,6 +28,7 @@ public final class AppMonitorService extends AccessibilityService {
     private RateController rates;
     private BottomScreenSleeper sleeper;
     private SteamNameFinder steamNames;
+    private ChargingLoopGuard charging;
     private String activeId;
     private String activePkg;
     private String activeGameId;
@@ -108,6 +109,8 @@ public final class AppMonitorService extends AccessibilityService {
         sleeper = new BottomScreenSleeper(this, profiles);
         sleeper.start();
         steamNames = new SteamNameFinder(this, profiles);
+        charging = new ChargingLoopGuard(this, profiles);
+        charging.start();
         if (!profiles.enabled()) {
             rates.relinquish();
         } else {
@@ -424,6 +427,10 @@ public final class AppMonitorService extends AccessibilityService {
         if (cleaned) return;
         cleaned = true;
         main.removeCallbacks(resumeRates);
+        if (charging != null) {
+            charging.stop();
+            charging = null;
+        }
         if (steamNames != null) {
             steamNames.stop();
             steamNames = null;
