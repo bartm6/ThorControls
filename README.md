@@ -31,9 +31,11 @@ and ThorControls switches the Thor's refresh rate whenever you open them.
    if Android asks.
 3. Open ThorControls and tap **Open settings** on the *Finish setup* card.
 
-Later updates: **Settings → Check for updates** finds new releases (including
-prereleases), checks the download and its signature, and opens Android's
-installer. Your settings carry over.
+Later updates: ThorControls checks GitHub once each time you open it and only
+speaks up when there's a newer version (**Settings → Check for updates** checks
+by hand). It verifies the download and its signature, then opens Android's
+installer. Your settings carry over. Full releases only by default; turn on
+**Settings → Prereleases** to get test builds too.
 
 ## Setup
 
@@ -170,7 +172,7 @@ display, plus a 1×1 pixel watcher that notices touches there.
 - Network use: RetroArch's status on `127.0.0.1` only; Steam's store API to
   find a DroidDeck game's name, only when DroidDeck's own library doesn't have
   it and only until the name is found (it's saved on the device); and GitHub
-  only when you check for updates.
+  once when you open the app (update check) or when you check by hand.
 - The accessibility service reads which app is open and notices touches on
   the bottom screen. With screen gestures on, it reacts to the hold button (Start
   or Back), and takes all controller input only while it is held; every other button passes through

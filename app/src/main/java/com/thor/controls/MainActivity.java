@@ -78,7 +78,7 @@ public final class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         profiles = new ProfileStore(this);
-        updater = new AppUpdater(this);
+        updater = new AppUpdater(this, profiles);
         ui = new Ui(this);
         icons = new IconCache(this, ui.dp(36));
         settings = new SettingsSheet(this, profiles);
@@ -101,6 +101,7 @@ public final class MainActivity extends Activity {
         setupBanner.setOrientation(LinearLayout.VERTICAL);
         root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
+        if (savedInstanceState == null) updater.checkForUpdates(true);   // fresh start only
     }
 
     @Override
@@ -196,7 +197,7 @@ public final class MainActivity extends Activity {
         refresh(null);   // the keep-awake checkboxes follow the bottom screen setting
     }
 
-    void checkForUpdates() { updater.checkForUpdates(); }
+    void checkForUpdates() { updater.checkForUpdates(false); }
 
     void startBackup() {
         Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT)

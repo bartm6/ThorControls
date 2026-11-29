@@ -27,7 +27,10 @@ import java.util.Arrays;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Manual GitHub Releases updater. No background polling or external libraries. */
+/**
+ * GitHub Releases updater: checks once when the app is opened (quietly: it only speaks up when
+ * there is an update) and from Settings. Prereleases only if opted in. No background polling.
+ */
 final class AppUpdater {
     private static final String RELEASES =
             "https://api.github.com/repos/bartm6/ThorControls/releases?per_page=30";
@@ -35,28 +38,30 @@ final class AppUpdater {
     private static final AtomicBoolean BUSY = new AtomicBoolean();
 
     private final Activity activity;
+    private final ProfileStore profiles;
     private boolean waitingForInstallPermission;
 
-    AppUpdater(Activity activity) { this.activity = activity; }
+    AppUpdater(Activity activity, ProfileStore profiles) {
+        this.activity = activity;
+        this.profiles = profiles;
+    }
 
-    void checkForUpdates() {
+    /** Quiet: no messages unless an update is available (the check at app start). */
+    void checkForUpdates(boolean quiet) {
         if (!BUSY.compareAndSet(false, true)) {
-            toast("An update check is already running");
+            if (!quiet) toast("An update check is already running");
             return;
         }
-        toast("Checking GitHub Releases…");
+        if (!quiet) toast("Checking for updates…");
+        boolean prereleases = profiles.prereleaseUpdates();
         new Thread(() -> {
             try {
-                Release release = newestRelease();
-                if (release == null) {
-                    ui(() -> message("No update available",
-                            "No downloadable APK has been published in GitHub Releases yet."));
-                    return;
-                }
+                Release release = newestRelease(prereleases);
                 String installed = installedVersion();
-                if (compareVersions(release.version, installed) <= 0) {
-                    ui(() -> message("Up to date", "Installed version: " + installed
-                            + "\nLatest release: " + release.version));
+                if (release == null || compareVersions(release.version, installed) <= 0) {
+                    if (!quiet) ui(() -> message("Up to date", "Installed version: " + installed
+                            + (release == null ? "" : "\nLatest " + (prereleases ? "build" : "release")
+                            + ": " + release.version)));
                     return;
                 }
                 ui(() -> new AlertDialog.Builder(activity)
@@ -65,11 +70,11 @@ final class AppUpdater {
                                 + "GitHub release and open Android's installer? "
                                 + "Your app profiles and categories remain in place "
                                 + "when the update is signed with the same key.")
-                        .setNegativeButton("Cancel", null)
+                        .setNegativeButton("Later", null)
                         .setPositiveButton("Download", (dialog, which) -> download(release))
                         .show());
             } catch (Exception e) {
-                ui(() -> message("Update check failed", safeMessage(e)));
+                if (!quiet) ui(() -> message("Update check failed", safeMessage(e)));
             } finally {
                 BUSY.set(false);
             }
@@ -164,7 +169,7 @@ final class AppUpdater {
         }
     }
 
-    private Release newestRelease() throws Exception {
+    private Release newestRelease(boolean prereleases) throws Exception {
         HttpURLConnection connection = connect(RELEASES, "application/vnd.github+json");
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -184,6 +189,7 @@ final class AppUpdater {
             for (int i = 0; i < releases.length(); i++) {
                 JSONObject item = releases.getJSONObject(i);
                 if (item.optBoolean("draft", false)) continue;
+                if (!prereleases && item.optBoolean("prerelease", false)) continue;
                 String tag = item.optString("tag_name", "");
                 String version = tag.startsWith("v") ? tag.substring(1) : tag;
                 if (!validVersion(version)) continue;

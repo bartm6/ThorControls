@@ -27,6 +27,7 @@ import java.util.Set;
  *   charge.fix.last          long     when the charging fix last ran (wall clock ms)
  *   gestures.enabled         boolean  button gestures move apps between the screens
  *   gestures.button          int      key code of the hold button: Start (108) or Back (4)
+ *   updates.prerelease       boolean  offer prerelease (test) builds as updates too
  *
  * Profile ids: app:<pkg> (the app / menu), play:<pkg> (emulator gameplay
  * default) and game:<pkg>:<key> (one detected game).
@@ -50,6 +51,7 @@ final class ProfileStore {
     static final String CHARGE_FIX = "charge.fix.enabled";
     static final String GESTURES = "gestures.enabled";
     static final String GESTURE_BUTTON = "gestures.button";
+    private static final String PRERELEASES = "updates.prerelease";
     static final int HOLD_START = android.view.KeyEvent.KEYCODE_BUTTON_START;
     static final int HOLD_BACK = android.view.KeyEvent.KEYCODE_BACK;
     private static final String CHARGE_FIX_LAST = "charge.fix.last";
@@ -129,6 +131,12 @@ final class ProfileStore {
     boolean screenGesturesEnabled() { return p.getBoolean(GESTURES, false); }
 
     void setScreenGesturesEnabled(boolean on) { p.edit().putBoolean(GESTURES, on).apply(); }
+
+    // ---------------------------------------------------------- updates
+
+    boolean prereleaseUpdates() { return p.getBoolean(PRERELEASES, false); }
+
+    void setPrereleaseUpdates(boolean on) { p.edit().putBoolean(PRERELEASES, on).apply(); }
 
     /** The button held for gestures: Start or Back. */
     int gestureButton() { return p.getInt(GESTURE_BUTTON, HOLD_START) == HOLD_BACK ? HOLD_BACK : HOLD_START; }

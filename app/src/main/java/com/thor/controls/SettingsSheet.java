@@ -222,6 +222,9 @@ final class SettingsSheet {
         TextView check = ui.textButton("Check for updates", Ui.ACCENT);
         check.setOnClickListener(v -> activity.checkForUpdates());
         row("Version " + activity.installedVersionName(), null, check, null);
+        boolean pre = profiles.prereleaseUpdates();
+        row("Prereleases", pre ? "Test builds and full releases" : "Full releases only",
+                onOff(pre, "Prerelease updates", () -> profiles.setPrereleaseUpdates(!pre)), null);
         LinearLayout end = new LinearLayout(activity);
         TextView backup = ui.textButton("Back up", Ui.ACCENT);
         backup.setOnClickListener(v -> activity.startBackup());
