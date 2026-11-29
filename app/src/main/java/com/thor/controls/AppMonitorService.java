@@ -62,8 +62,11 @@ public final class AppMonitorService extends AccessibilityService {
         // Resume a profile only after the dual-screen mode has settled.
         displayModeObserver = new ContentObserver(main) {
             @Override public void onChange(boolean selfChange) {
-                scheduleRateRefresh();
                 if (sleeper != null) sleeper.refresh();
+                // Our own temporary wake for a rate write: re-checking the rate would only
+                // risk a second wake.
+                if (rates != null && rates.modeChangeIsOurs()) return;
+                scheduleRateRefresh();
             }
         };
         getContentResolver().registerContentObserver(
@@ -90,7 +93,8 @@ public final class AppMonitorService extends AccessibilityService {
                 main.post(this::syncEnabledState);
                 return;
             }
-            if (ProfileStore.GESTURES.equals(key) || ProfileStore.GESTURE_BUTTON.equals(key)) {
+            if (ProfileStore.GESTURES.equals(key) || ProfileStore.GESTURE_BUTTON.equals(key)
+                    || ProfileStore.GESTURE_HOLD.equals(key)) {
                 main.post(() -> { if (screens != null) screens.settingsChanged(); });
                 return;
             }

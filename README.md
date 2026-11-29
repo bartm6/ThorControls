@@ -107,20 +107,23 @@ number of seconds from 5 to 86,400.
 ### Screen gestures
 
 Turn them on in **Settings → Screens → Screen gestures**, and pick the hold
-button there: **Start** or **Back**.
+button (**Start** or **Back**) and how long to hold it (0.8, 1.2 or 1.6 s;
+1.2 s by default).
 
 | You do | What happens |
 |---|---|
-| Hold the button (half a second) and let go | The front apps on the top and bottom screens swap. |
+| Hold the button and let go | The front apps on the top and bottom screens swap. |
 | Hold it + **D-pad down** (or **A**) | The top screen's app moves to the bottom. |
 | Hold it + **D-pad up** (or **Y**) | The bottom screen's app moves to the top. |
-| Tap it quickly | A normal press for the game. |
+| Any shorter press | Goes to the game as usual; ThorControls doesn't touch it. |
 
 - Apps keep running while they move. With gestures on, Android's "Force
   activities to be resizable" option is switched on too, so apps take the size
   of the screen they move to instead of being cut off or getting side bars.
   Restart the Thor once after turning gestures on. Some apps restart when moved.
-- While the button is held, the game gets no controller input until you let go.
+- Once the hold time is reached, the game's press is cancelled and it gets no
+  controller input until you let go. (A game that reacts the moment the button
+  goes down, rather than when it's let go, still sees that press.)
 - Only the default launchers stay put; any other app (ES-DE too) moves. If a
   screen has no app, there's nothing to move there; nothing pops up.
 - Moving an app to the bottom screen wakes it (or switches it on in top-only

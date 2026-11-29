@@ -172,6 +172,20 @@ final class SettingsSheet {
                     profiles.setGestureButton(index == 1 ? ProfileStore.HOLD_BACK : ProfileStore.HOLD_START);
                     refresh();
                 }), null);
+        if (on) {
+            int[] times = ProfileStore.HOLD_TIMES_MS;
+            String[] labels = new String[times.length];
+            int current = 0;
+            for (int i = 0; i < times.length; i++) {
+                labels[i] = String.format(java.util.Locale.ROOT, "%.1f s", times[i] / 1000f);
+                if (times[i] == profiles.gestureHoldMs()) current = i;
+            }
+            row("Hold for", "Shorter presses go to the game as usual", ui.segments(labels, current,
+                    "Hold for", index -> {
+                        profiles.setGestureHoldMs(times[index]);
+                        refresh();
+                    }), null);
+        }
     }
 
     /** Only what still needs allowing; nothing when all is set. */

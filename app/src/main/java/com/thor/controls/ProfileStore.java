@@ -27,6 +27,7 @@ import java.util.Set;
  *   charge.fix.last          long     when the charging fix last ran (wall clock ms)
  *   gestures.enabled         boolean  button gestures move apps between the screens
  *   gestures.button          int      key code of the hold button: Start (108) or Back (4)
+ *   gestures.hold.ms         int      how long the button is held before it's a gesture
  *   updates.prerelease       boolean  offer prerelease (test) builds as updates too
  *
  * Profile ids: app:<pkg> (the app / menu), play:<pkg> (emulator gameplay
@@ -51,6 +52,9 @@ final class ProfileStore {
     static final String CHARGE_FIX = "charge.fix.enabled";
     static final String GESTURES = "gestures.enabled";
     static final String GESTURE_BUTTON = "gestures.button";
+    static final String GESTURE_HOLD = "gestures.hold.ms";
+    static final int[] HOLD_TIMES_MS = { 800, 1200, 1600 };
+    static final int DEFAULT_HOLD_MS = 1200;
     private static final String PRERELEASES = "updates.prerelease";
     static final int HOLD_START = android.view.KeyEvent.KEYCODE_BUTTON_START;
     static final int HOLD_BACK = android.view.KeyEvent.KEYCODE_BACK;
@@ -137,6 +141,15 @@ final class ProfileStore {
     boolean prereleaseUpdates() { return p.getBoolean(PRERELEASES, false); }
 
     void setPrereleaseUpdates(boolean on) { p.edit().putBoolean(PRERELEASES, on).apply(); }
+
+    /** How long the hold button is held before it counts as a gesture (shorter: untouched). */
+    int gestureHoldMs() {
+        int ms = p.getInt(GESTURE_HOLD, DEFAULT_HOLD_MS);
+        for (int allowed : HOLD_TIMES_MS) if (allowed == ms) return ms;
+        return DEFAULT_HOLD_MS;
+    }
+
+    void setGestureHoldMs(int ms) { p.edit().putInt(GESTURE_HOLD, ms).apply(); }
 
     /** The button held for gestures: Start or Back. */
     int gestureButton() { return p.getInt(GESTURE_BUTTON, HOLD_START) == HOLD_BACK ? HOLD_BACK : HOLD_START; }

@@ -40,14 +40,15 @@ import java.util.regex.Pattern;
  * Button gestures for moving apps between the Thor's screens. The hold button
  * is Start or Back (Settings):
  *
- *   hold it (0.5 s) and let go      swap the top and bottom screens' front apps
- *   hold it + D-pad down (or A)     move the top screen's app to the bottom
- *   hold it + D-pad up (or Y)       move the bottom screen's app to the top
- *   quick tap                       passed on as a normal press
+ *   hold it (1.2 s, Settings) and let go   swap the top and bottom screens' front apps
+ *   hold it + D-pad down (or A)            move the top screen's app to the bottom
+ *   hold it + D-pad up (or Y)              move the bottom screen's app to the top
  *
- * While the button is held (after 0.2 s), a tiny focused window takes the
- * controller, so nothing reaches the game; it also reads the D-pad, which the
- * Thor reports as a joystick axis that an accessibility service can't see.
+ * Shorter presses are never touched: the game gets them as usual. Once the
+ * hold time is reached, a tiny focused window takes the controller: the game
+ * gets its press cancelled and no input until the button is let go. That
+ * window also reads the D-pad, which the Thor reports as a joystick axis that
+ * an accessibility service can't see.
  * One move runs at a time; a second after the last one, apps that didn't take
  * their new screen's size are nudged (moved over and back) so they resize.
  * The default launchers never move. With gestures off, button presses don't
@@ -55,9 +56,6 @@ import java.util.regex.Pattern;
  */
 final class ScreenMover {
     private static final String TAG = "ThorControls";
-    private static final long HOLD_MS = 500L;
-    /** Holding the button this long takes the controller (a tap stays a tap). */
-    private static final long GRAB_MS = 200L;
     private static final int THOR_BOTTOM_DISPLAY = 4;
     private static final int MOVE_DOWN_BUTTON = KeyEvent.KEYCODE_BUTTON_A;
     private static final int MOVE_UP_BUTTON = KeyEvent.KEYCODE_BUTTON_Y;
@@ -87,8 +85,9 @@ final class ScreenMover {
     // Main thread only.
     private boolean enabled;
     private int holdButton = ProfileStore.HOLD_START;
-    private boolean held;
-    private long heldSince;
+    private long holdMs = ProfileStore.DEFAULT_HOLD_MS;
+    private boolean pressed;                      // the hold button is down
+    private boolean held;                         // ...and has been for holdMs: a gesture
     private boolean used;                         // a move happened during this hold
     private final Set<Integer> swallowUp = new HashSet<>();
     private final List<View> grabbers = new ArrayList<>();
@@ -115,6 +114,8 @@ final class ScreenMover {
     void settingsChanged() {
         enabled = profiles.screenGesturesEnabled();
         holdButton = profiles.gestureButton();
+        holdMs = profiles.gestureHoldMs();
+        pressed = false;
         held = false;
         releaseController();
         AccessibilityServiceInfo info = service.getServiceInfo();
@@ -147,25 +148,27 @@ final class ScreenMover {
         int code = event.getKeyCode();
         int action = event.getAction();
         if (action == KeyEvent.ACTION_UP && swallowUp.remove(code)) return true;
-        // Injected keys (our re-sent tap, the on-screen Back button) aren't the controller.
+        // Injected keys (e.g. the on-screen Back button) aren't the controller.
         if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) return false;
 
         if (code == holdButton) {
-            if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                held = true;
-                used = false;
-                heldSince = SystemClock.uptimeMillis();
-                main.removeCallbacks(grab);
-                main.postDelayed(grab, GRAB_MS);
-            } else if (action == KeyEvent.ACTION_UP) {
-                if (!held) return false;                  // its press went to the game
-                held = false;
-                releaseController();
-                if (!used) {
-                    if (SystemClock.uptimeMillis() - heldSince < HOLD_MS) replayTap();
-                    else run(this::swap, true);
+            if (action == KeyEvent.ACTION_DOWN) {
+                if (event.getRepeatCount() == 0) {
+                    pressed = true;
+                    held = false;
+                    used = false;
+                    main.removeCallbacks(grab);
+                    main.postDelayed(grab, holdMs);
                 }
+                return held;                              // short so far: the game gets it
             }
+            if (action != KeyEvent.ACTION_UP) return held;
+            pressed = false;
+            main.removeCallbacks(grab);
+            if (!held) return false;                      // a normal press, untouched
+            held = false;
+            releaseController();
+            if (!used) run(this::swap, true);
             return true;
         }
         if (!held) return false;
@@ -189,16 +192,15 @@ final class ScreenMover {
         run(this::moveUp, false);
     }
 
-    private void replayTap() {
-        if (holdButton == KeyEvent.KEYCODE_BACK) service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
-        else worker.execute(() -> RateController.sendGamepadPress(holdButton));
-    }
-
     // ------------------------------------------------------------ taking the controller
 
-    /** The button is still held: a tiny focused window on each screen takes all controller input. */
+    /**
+     * Held long enough: a gesture. A tiny focused window on each screen takes all controller
+     * input; the game loses focus, so Android cancels its press of the button.
+     */
     private void grabController() {
-        if (!held || !grabbers.isEmpty()) return;
+        if (!pressed || !grabbers.isEmpty()) return;
+        held = true;
         DisplayManager dm = service.getSystemService(DisplayManager.class);
         if (dm == null) return;
         hatY = 0f;
