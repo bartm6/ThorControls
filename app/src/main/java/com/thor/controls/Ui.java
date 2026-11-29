@@ -19,17 +19,19 @@ import android.widget.TextView;
 /**
  * Design tokens and view builders.
  *
- * True black for the Thor's OLED panels. Colour carries meaning: 60 Hz is
- * blue, 120 Hz is amber, so a glance down the list shows how each app runs.
+ * Very dark gray, never pure black: on OLED panels, pixels that are fully
+ * off switch back on slowly, which smears moving dark shapes while
+ * scrolling ("black smear"). Colour carries meaning: 60 Hz is blue, 120 Hz
+ * is amber, so a glance down the list shows how each app runs.
  */
 final class Ui {
-    static final int BG = Color.BLACK;
-    static final int CARD = Color.rgb(0x12, 0x14, 0x17);      // raised surface
-    static final int DIVIDER = Color.rgb(0x23, 0x27, 0x2D);   // hairlines, idle controls
+    static final int BG = Color.rgb(0x14, 0x16, 0x1A);        // page (not #000: no OLED smear)
+    static final int CARD = Color.rgb(0x1F, 0x22, 0x28);      // raised surface
+    static final int DIVIDER = Color.rgb(0x30, 0x35, 0x3D);   // hairlines, idle controls
     static final int WHITE = Color.rgb(0xEC, 0xEF, 0xF3);     // primary text
     static final int MUTED = Color.rgb(0x8A, 0x92, 0x9C);     // secondary text
     static final int SOFT = Color.rgb(0xA6, 0xAD, 0xB6);      // the /group after an app's name
-    static final int TOGGLE_ON = Color.rgb(0x3A, 0x40, 0x48); // filled on/off pill
+    static final int TOGGLE_ON = Color.rgb(0x48, 0x4F, 0x59); // filled on/off pill
     static final int HZ60 = Color.rgb(0x7F, 0xB2, 0xFF);      // 60 Hz, also the UI accent
     static final int HZ120 = Color.rgb(0xFF, 0xB5, 0x47);     // 120 Hz
     static final int ACCENT = HZ60;
