@@ -146,7 +146,7 @@ Turn it on in **Settings → Charging → Fix charging loop**. Then:
 - After a run it waits 60 seconds before acting again.
 - It also works with the lid closed.
 
-**Fix it now** runs the same fix once. Settings also shows when it last ran.
+Settings shows when it last ran.
 
 ### Backup
 

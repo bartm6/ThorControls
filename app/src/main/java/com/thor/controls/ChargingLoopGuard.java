@@ -38,11 +38,6 @@ final class ChargingLoopGuard {
     private static final long SETTLE_MS = 2_500L;
     private static final long COOLDOWN_MS = 60_000L;
 
-    private static volatile ChargingLoopGuard running;
-
-    /** The guard of the running service, or null if App detection is off. */
-    static ChargingLoopGuard current() { return running; }
-
     private final Context context;
     private final ProfileStore profiles;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -72,20 +67,15 @@ final class ChargingLoopGuard {
         filter.addAction(Intent.ACTION_POWER_CONNECTED);
         filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
         context.registerReceiver(receiver, filter, null, main);
-        running = this;
     }
 
     void stop() {
-        if (running == this) running = null;
         if (receiver != null) {
             try { context.unregisterReceiver(receiver); } catch (IllegalArgumentException ignored) { }
             receiver = null;
         }
         worker.shutdownNow();
     }
-
-    /** Settings > Run now. */
-    void fixNow() { fix(true); }
 
     private void onPowerEvent() {
         long now = SystemClock.elapsedRealtime();
@@ -96,17 +86,14 @@ final class ChargingLoopGuard {
         if (!profiles.chargeFixEnabled() || fixing || now < cooldownUntil) return;
         if (events.size() >= LOOP_EVENTS) {
             Log.i(TAG, "Charging loop detected (" + events.size() + " power events in 30 s)");
-            fix(false);
+            fix();
         }
     }
 
-    private void fix(boolean manual) {
+    private void fix() {
         if (fixing) return;
         Integer original = readSetting();
-        if (original == null) {
-            if (manual) toast("Can't read Charging separation on this firmware");
-            return;
-        }
+        if (original == null) return;
         fixing = true;
         events.clear();
         worker.execute(() -> {
@@ -125,7 +112,6 @@ final class ChargingLoopGuard {
                 stopped = lastEventAt < since;   // no new connect/disconnect since the toggle
                 Log.i(TAG, "Charging fix round " + round + ": " + (stopped ? "loop stopped" : "still looping"));
             }
-            boolean ok = stopped && wrote;
             boolean bridgeFailed = !wrote;
             main.post(() -> {
                 fixing = false;
@@ -133,8 +119,6 @@ final class ChargingLoopGuard {
                 events.clear();
                 profiles.setChargeFixLast(System.currentTimeMillis());
                 if (bridgeFailed) toast("Couldn't change Charging separation (AYN bridge unavailable)");
-                else if (manual) toast(ok ? "Charging separation switched off and on again"
-                        : "Switched Charging separation; the charger is still reconnecting");
             });
         });
     }

@@ -152,19 +152,8 @@ final class SettingsSheet {
         String detail = !on ? "Stops connect/disconnect loops" : last == 0 ? "Hasn't run yet"
                 : "Last run " + android.text.format.DateUtils.getRelativeTimeSpanString(last,
                         System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS);
-        LinearLayout end = new LinearLayout(activity);
-        end.setGravity(Gravity.CENTER_VERTICAL);
-        if (on) {
-            TextView run = ui.textButton("Run", Ui.ACCENT);
-            run.setOnClickListener(v -> {
-                ChargingLoopGuard guard = ChargingLoopGuard.current();
-                if (guard != null) guard.fixNow();
-                toast(guard != null ? "Fixing… up to a minute" : "Turn on App detection first");
-            });
-            end.addView(run);
-        }
-        end.addView(onOff(on, "Fix charging loop", () -> profiles.setChargeFixEnabled(!on)));
-        row("Fix charging loop", detail, end, null);
+        row("Fix charging loop", detail,
+                onOff(on, "Fix charging loop", () -> profiles.setChargeFixEnabled(!on)), null);
     }
 
     private void drawScreens() {

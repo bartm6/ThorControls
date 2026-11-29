@@ -7,6 +7,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
+import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -24,8 +26,10 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -44,6 +48,8 @@ import java.util.regex.Pattern;
  * While the button is held (after 0.2 s), a tiny focused window takes the
  * controller, so nothing reaches the game; it also reads the D-pad, which the
  * Thor reports as a joystick axis that an accessibility service can't see.
+ * One move runs at a time; a second after the last one, apps that didn't take
+ * their new screen's size are nudged (moved over and back) so they resize.
  * The default launchers never move. With gestures off, button presses don't
  * pass through ThorControls at all (the key filter is switched off).
  */
@@ -57,12 +63,19 @@ final class ScreenMover {
     private static final int MOVE_UP_BUTTON = KeyEvent.KEYCODE_BUTTON_Y;
     /** How long to wait for a switched-off bottom screen to come on. */
     private static final long WAKE_TIMEOUT_MS = 3_000L;
+    /** After a move, gestures wait this long for the app to resize. */
+    private static final long SETTLE_MS = 400L;
+    /** Sizes are checked once no move has happened for this long. */
+    private static final long CHECK_AFTER_MS = 1_000L;
+    /** A wrongly sized app sits this long on the other screen before it moves back. */
+    private static final long RESIZE_BOUNCE_MS = 400L;
 
     private final AccessibilityService service;
     private final ProfileStore profiles;
     private final BottomScreenSleeper sleeper;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable grab = this::grabController;
+    private final Runnable checkSizes = this::checkSizes;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ThorControls-Screens");
         t.setDaemon(true);
@@ -81,6 +94,10 @@ final class ScreenMover {
     private final List<View> grabbers = new ArrayList<>();
     private final List<WindowManager> grabberWindows = new ArrayList<>();
     private float hatY;
+    private boolean moving;                       // a move is running on the worker
+    private long settledAt;                       // no gestures before then (app resizing)
+    /** Where and how big each moved app was before its last move (main thread). */
+    private final Map<String, Front> placedBefore = new HashMap<>();
 
     static boolean isGrabbing() { return grabbing; }
 
@@ -117,6 +134,7 @@ final class ScreenMover {
     }
 
     void stop() {
+        main.removeCallbacks(checkSizes);
         releaseController();
         worker.shutdownNow();
     }
@@ -247,27 +265,35 @@ final class ScreenMover {
     private interface Move { void run(RootTask top, RootTask bottom, int bottomId); }
 
     /**
-     * Reads the screens on the main thread, then moves on the worker. Moving an app to a
-     * switched-off bottom screen switches it on first; a black "asleep" one is woken.
+     * Reads the screens on the main thread, then moves on the worker. One move at a time: a
+     * gesture during a move (or right after, while the app resizes) is dropped, so spamming
+     * can't pile up moves. Moving an app to a switched-off bottom screen switches it on first;
+     * a black "asleep" one is woken.
      */
     private void run(Move move, boolean toBottom) {
+        if (moving || SystemClock.uptimeMillis() < settledAt) return;
         Display bottom = bottomDisplay();
         if (bottom != null && bottom.getState() == Display.STATE_ON) {
             runOnScreens(move);
             return;
         }
         if (!toBottom) return;                            // nothing on a screen that's off
+        moving = true;
         worker.execute(() -> {
-            if (!RateController.turnBottomScreenOn()) return;
-            long until = SystemClock.uptimeMillis() + WAKE_TIMEOUT_MS;
-            while (SystemClock.uptimeMillis() < until) {
-                Display d = bottomDisplay();
-                if (d != null && d.getState() == Display.STATE_ON) {
-                    if (sleepQuietly(300)) main.post(() -> runOnScreens(move));   // let it settle
-                    return;
+            boolean on = false;
+            if (RateController.turnBottomScreenOn()) {
+                long until = SystemClock.uptimeMillis() + WAKE_TIMEOUT_MS;
+                while (SystemClock.uptimeMillis() < until && !on) {
+                    Display d = bottomDisplay();
+                    on = d != null && d.getState() == Display.STATE_ON;
+                    if (!sleepQuietly(on ? 300 : 100)) break;   // on: let it settle
                 }
-                if (!sleepQuietly(100)) return;
             }
+            boolean ready = on;
+            main.post(() -> {
+                moving = false;
+                if (ready) runOnScreens(move);
+            });
         });
     }
 
@@ -277,16 +303,77 @@ final class ScreenMover {
         if (bottom == null || bottom.getState() != Display.STATE_ON) return;
         int bottomId = bottom.getDisplayId();
         Set<String> ignored = ignoredPackages();
-        String topApp = frontApp(Display.DEFAULT_DISPLAY, ignored);
-        String bottomApp = frontApp(bottomId, ignored);
+        Front topApp = frontApp(Display.DEFAULT_DISPLAY, ignored);
+        Front bottomApp = frontApp(bottomId, ignored);
         if (topApp == null && bottomApp == null) return;
+        if (topApp != null) placedBefore.put(topApp.pkg, topApp);
+        if (bottomApp != null) placedBefore.put(bottomApp.pkg, bottomApp);
+        moving = true;
         worker.execute(() -> {
             // Android moves apps by task number: find them in its task list (AYN's bridge).
             String list = RateController.taskList();
-            if (list == null) return;
-            List<RootTask> tasks = RootTask.parse(list);
-            move.run(RootTask.find(tasks, Display.DEFAULT_DISPLAY, topApp),
-                    RootTask.find(tasks, bottomId, bottomApp), bottomId);
+            if (list != null) {
+                List<RootTask> tasks = RootTask.parse(list);
+                move.run(RootTask.find(tasks, Display.DEFAULT_DISPLAY, topApp == null ? null : topApp.pkg),
+                        RootTask.find(tasks, bottomId, bottomApp == null ? null : bottomApp.pkg), bottomId);
+            }
+            main.post(this::moveDone);
+        });
+    }
+
+    /** Main thread. Gestures wait for the app to resize; sizes are checked once things are quiet. */
+    private void moveDone() {
+        moving = false;
+        settledAt = SystemClock.uptimeMillis() + SETTLE_MS;
+        main.removeCallbacks(checkSizes);
+        main.postDelayed(checkSizes, CHECK_AFTER_MS);
+    }
+
+    /**
+     * A second after the last move: an app that kept the size it had on its old screen (or is
+     * bigger than its new one) is moved over and straight back, which makes it resize. Once.
+     */
+    private void checkSizes() {
+        if (moving || placedBefore.isEmpty()) return;
+        Display bottom = bottomDisplay();
+        Map<String, Front> before = new HashMap<>(placedBefore);
+        placedBefore.clear();
+        if (bottom == null || bottom.getState() != Display.STATE_ON) return;
+        int bottomId = bottom.getDisplayId();
+        Set<String> ignored = ignoredPackages();
+        List<Front> wrong = new ArrayList<>();
+        for (int displayId : new int[] { Display.DEFAULT_DISPLAY, bottomId }) {
+            Front now = frontApp(displayId, ignored);
+            Front was = now == null ? null : before.get(now.pkg);
+            if (was == null || was.displayId == displayId) continue;   // didn't move
+            Point screen = new Point();
+            Display display = displayId == bottomId ? bottom
+                    : service.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+            if (display == null) continue;
+            display.getRealSize(screen);
+            boolean keptOldSize = now.bounds.width() == was.bounds.width()
+                    && now.bounds.height() == was.bounds.height();
+            boolean tooBig = now.bounds.width() > screen.x || now.bounds.height() > screen.y;
+            if (keptOldSize || tooBig) wrong.add(now);
+        }
+        if (wrong.isEmpty()) return;
+        moving = true;
+        worker.execute(() -> {
+            String list = RateController.taskList();
+            if (list != null) {
+                List<RootTask> tasks = RootTask.parse(list);
+                for (Front app : wrong) {
+                    RootTask task = RootTask.find(tasks, app.displayId, app.pkg);
+                    if (task == null) continue;
+                    int other = app.displayId == Display.DEFAULT_DISPLAY ? bottomId : Display.DEFAULT_DISPLAY;
+                    if (RateController.moveTask(task.id, other) && sleepQuietly(RESIZE_BOUNCE_MS))
+                        RateController.moveTask(task.id, app.displayId);
+                }
+            }
+            main.post(() -> {
+                moving = false;
+                settledAt = SystemClock.uptimeMillis() + SETTLE_MS;
+            });
         });
     }
 
@@ -325,8 +412,21 @@ final class ScreenMover {
 
     // ------------------------------------------------------------ screens
 
-    /** The front app on a display, or null if that is a launcher or system UI. */
-    private String frontApp(int displayId, Set<String> ignored) {
+    /** The app in front on a screen: its package, screen and window size. */
+    private static final class Front {
+        final String pkg;
+        final int displayId;
+        final Rect bounds;
+
+        Front(String pkg, int displayId, Rect bounds) {
+            this.pkg = pkg;
+            this.displayId = displayId;
+            this.bounds = bounds;
+        }
+    }
+
+    /** The front app on a display, or null if that is a launcher or system UI. Main thread. */
+    private Front frontApp(int displayId, Set<String> ignored) {
         try {
             SparseArray<List<AccessibilityWindowInfo>> all = service.getWindowsOnAllDisplays();
             List<AccessibilityWindowInfo> windows = all.get(displayId);
@@ -336,7 +436,10 @@ final class ScreenMover {
                 AccessibilityNodeInfo root = window.getRoot();
                 if (root == null || root.getPackageName() == null) continue;
                 String pkg = root.getPackageName().toString();
-                return ignored.contains(pkg) ? null : pkg;
+                if (ignored.contains(pkg)) return null;
+                Rect bounds = new Rect();
+                window.getBoundsInScreen(bounds);
+                return new Front(pkg, displayId, bounds);
             }
         } catch (RuntimeException e) {
             Log.w(TAG, "Could not read the screens", e);
