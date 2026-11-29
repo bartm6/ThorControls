@@ -157,6 +157,9 @@ final class AppPicker {
                 if (!dialog.isShowing()) return;
                 all.clear();
                 all.addAll(apps);
+                List<String> packages = new ArrayList<>();
+                for (AppCatalog.App app : apps) packages.add(app.packageName);
+                icons.preload(packages);   // every icon ready before you scroll to it
                 filter();
             });
         }, "ThorControls-AppList").start();

@@ -5,22 +5,18 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.AbsListView;
-import android.widget.AdapterView;
-import android.widget.BaseAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -38,8 +34,9 @@ import java.util.concurrent.Executors;
  * the app's refresh-rate switch; tapping a row shows its details (gameplay
  * rate, detected games, category). Everything else lives in Settings.
  *
- * Rows are built only when scrolled into view and cached; a change rebuilds
- * only the rows of the app it belongs to.
+ * The list is a plain scrolling page: every row is built once and kept, so
+ * scrolling only moves pixels (nothing is created, attached or recycled). A
+ * change rebuilds only the rows of the app it belongs to.
  */
 public final class MainActivity extends Activity {
     static final String MY_APPS = "Apps";
@@ -52,10 +49,10 @@ public final class MainActivity extends Activity {
     private IconCache icons;
     private SettingsSheet settings;
     private TextView power;
-    private ListView list;
+    private ScrollView scroll;
+    private LinearLayout content;
     private LinearLayout setupBanner;
 
-    private final RowAdapter adapter = new RowAdapter();
     private final List<Row> rows = new ArrayList<>();
     private final Map<String, CachedRow> rowCache = new HashMap<>();
     /** App names by package; null value = not installed. */
@@ -75,25 +72,23 @@ public final class MainActivity extends Activity {
         ui = new Ui(this);
         icons = new IconCache(this, ui.dp(36));
         settings = new SettingsSheet(this, profiles);
+        icons.preload(profiles.selectedApps());
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Ui.BG);
         root.addView(topBar());
 
-        list = new ListView(this);
-        list.setDivider(null);
-        list.setSelector(Ui.clear());
-        list.setCacheColorHint(Color.TRANSPARENT);
-        list.setItemsCanFocus(true);
-        list.setClipToPadding(false);
-        Ui.still(list);   // no stretch, no fading scroll bar
-        list.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(32));
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        Ui.still(scroll);   // no stretch, no fading scroll bar
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(32));
+        scroll.addView(content);
         setupBanner = new LinearLayout(this);
         setupBanner.setOrientation(LinearLayout.VERTICAL);
-        list.addHeaderView(setupBanner, null, false);
-        list.setAdapter(adapter);
-        root.addView(list, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(scroll, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         setContentView(root);
     }
 
@@ -150,7 +145,7 @@ public final class MainActivity extends Activity {
     /** Off: the list fades back, so it is obvious nothing is being switched. */
     private void showPower(boolean on) {
         ui.setOnOff(power, on);
-        if (list != null) list.setAlpha(on ? 1f : 0.45f);
+        if (content != null) content.setAlpha(on ? 1f : 0.45f);
     }
 
     /** Shown only while a required permission is missing. */
@@ -315,7 +310,29 @@ public final class MainActivity extends Activity {
                 if (!any) rows.add(new Row(ROW_EMPTY, "empty:" + category, category, null));
             }
         }
-        adapter.notifyDataSetChanged();
+        showRows();
+    }
+
+    /** Puts the rows on the page; app rows come from the cache when unchanged. */
+    private void showRows() {
+        content.removeAllViews();
+        content.addView(setupBanner);
+        for (Row row : rows) {
+            View view;
+            switch (row.type) {
+                case ROW_APPS_HEADING: view = appsHeading(); break;
+                case ROW_CATEGORY: view = categoryHeading(row.category); break;
+                case ROW_EMPTY: view = row.category.isEmpty() ? emptyApps() : emptyCategory(); break;
+                default:
+                    CachedRow cached = rowCache.get(row.key);
+                    if (cached == null) {
+                        cached = new CachedRow(appRow(row.app), row.app.packageName);
+                        rowCache.put(row.key, cached);
+                    }
+                    view = cached.view;
+            }
+            content.addView(view);
+        }
     }
 
     /** An app changed (null = everything): rebuild only the rows that show it. */
@@ -325,36 +342,8 @@ public final class MainActivity extends Activity {
         rebuildRows();
     }
 
-    private final class RowAdapter extends BaseAdapter {
-        @Override public int getCount() { return rows.size(); }
-        @Override public Object getItem(int position) { return rows.get(position); }
-        @Override public long getItemId(int position) { return position; }
-        @Override public boolean areAllItemsEnabled() { return false; }
-        @Override public boolean isEnabled(int position) { return false; }
-        @Override public int getViewTypeCount() { return 1; }
-        // Rows are cached by this activity, not recycled by the ListView.
-        @Override public int getItemViewType(int position) { return AdapterView.ITEM_VIEW_TYPE_IGNORE; }
-
-        @Override
-        public View getView(int position, View convertView, ViewGroup parent) {
-            Row row = rows.get(position);
-            switch (row.type) {
-                case ROW_APPS_HEADING: return appsHeading();
-                case ROW_CATEGORY: return categoryHeading(row.category);
-                case ROW_EMPTY: return row.category.isEmpty() ? emptyApps() : emptyCategory();
-                default:
-                    CachedRow cached = rowCache.get(row.key);
-                    if (cached == null) {
-                        cached = new CachedRow(appRow(row.app), row.app.packageName);
-                        rowCache.put(row.key, cached);
-                    }
-                    return cached.view;
-            }
-        }
-    }
-
-    private static AbsListView.LayoutParams fullWidth() {
-        return new AbsListView.LayoutParams(
+    private static LinearLayout.LayoutParams fullWidth() {
+        return new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
     }
 

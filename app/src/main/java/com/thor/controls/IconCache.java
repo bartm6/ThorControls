@@ -79,6 +79,26 @@ final class IconCache {
         });
     }
 
+    /** Main thread. Loads icons into the cache ahead of time, so rows never pop in. */
+    void preload(Iterable<String> packages) {
+        for (String pkg : packages) {
+            if (pkg == null || cache.get(pkg) != null || waiting.containsKey(pkg)) continue;
+            waiting.put(pkg, new ArrayList<>());
+            pool.execute(() -> {
+                Bitmap bitmap = render(pkg);
+                main.post(() -> {
+                    if (bitmap != null) cache.put(pkg, bitmap);
+                    List<WeakReference<ImageView>> views = waiting.remove(pkg);
+                    if (views == null || bitmap == null) return;
+                    for (WeakReference<ImageView> ref : views) {
+                        ImageView target = ref.get();
+                        if (target != null && pkg.equals(target.getTag())) target.setImageBitmap(bitmap);
+                    }
+                });
+            });
+        }
+    }
+
     void shutdown() { pool.shutdownNow(); }
 
     private Bitmap render(String pkg) {
