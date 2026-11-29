@@ -91,6 +91,7 @@ public final class MainActivity extends Activity {
         list.setClipToPadding(false);
         list.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
         list.setVerticalScrollBarEnabled(false);
+        list.setOverScrollMode(View.OVER_SCROLL_NEVER);   // no rubber-band stretch at the ends
         list.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(32));
         setupBanner = new LinearLayout(this);
         setupBanner.setOrientation(LinearLayout.VERTICAL);

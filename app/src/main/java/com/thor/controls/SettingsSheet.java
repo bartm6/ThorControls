@@ -59,6 +59,7 @@ final class SettingsSheet {
 
         ScrollView scroll = new ScrollView(activity);
         scroll.setClipToPadding(false);
+        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
         body = new LinearLayout(activity);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(32));

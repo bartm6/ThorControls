@@ -127,9 +127,10 @@ final class AppPicker {
 
         ListView list = new ListView(activity);
         list.setDivider(null);
-        list.setSelector(new ColorDrawable(0x22FFFFFF));
+        list.setSelector(new ColorDrawable(0x24FFFFFF));
         list.setCacheColorHint(0);
         list.setFastScrollEnabled(true);
+        list.setOverScrollMode(View.OVER_SCROLL_NEVER);
         list.setClipToPadding(false);
         list.setPadding(0, 0, 0, ui.dp(24));
         list.setAdapter(adapter);
