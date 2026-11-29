@@ -212,6 +212,9 @@ public final class AppMonitorService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null || profiles == null) return;
+        // ThorControls' own controller-grab window is not an app switch.
+        if (ScreenMover.isGrabbing() && event.getPackageName() != null
+                && getPackageName().contentEquals(event.getPackageName())) return;
         int displayId = Build.VERSION.SDK_INT >= 33 ? event.getDisplayId() : -1;
         if (displayId > Display.DEFAULT_DISPLAY) {
             // An app opened or changed on the bottom screen: it is in use.

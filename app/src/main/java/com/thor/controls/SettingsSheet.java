@@ -206,9 +206,9 @@ final class SettingsSheet {
             refresh();
         });
         row("Start button gestures", "Hold Start and let go to swap the screens. Hold Start and "
-                + "press the bottom face button (A) to move the top app down, or the top face "
-                + "button (Y) to move the bottom app up. A quick Start tap still works in games.",
-                toggle, null);
+                + "press down (or A) to move the top app down, or up (or Y) to move the bottom app "
+                + "up. While Start is held, the game gets no other input. A quick Start tap still "
+                + "works in games.", toggle, null);
         if (on && !isMonitoringEnabled(activity))
             note("Needs App detection, below. After updating, turn App detection off and on once.");
         TextView test = ui.textButton("Test", Ui.ACCENT);

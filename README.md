@@ -110,11 +110,18 @@ Android lets ThorControls see button presses.
 | You do | What happens |
 |---|---|
 | Hold **Start** (half a second) and let go | The front apps on the top and bottom screens swap. |
-| Hold **Start** + **D-pad down** | The top screen's app moves to the bottom. |
-| Hold **Start** + **D-pad up** | The bottom screen's app moves to the top. |
+| Hold **Start** + **D-pad down** (or **A**) | The top screen's app moves to the bottom. |
+| Hold **Start** + **D-pad up** (or **Y**) | The bottom screen's app moves to the top. |
 | Tap **Start** quickly | A normal Start press for the game. |
 
 - Apps keep running while they move (same as Pathfinder and Wayfinder).
+- While Start is held (after 0.2 s), ThorControls takes the controller: a
+  tiny invisible window gets all controller input, so the game gets nothing
+  until you let go. That's also how the D-pad is read: the Thor reports it as
+  a joystick axis, which an accessibility service alone can't see on
+  Android 13. Some games may pause for a moment while they lose focus.
+- **Settings → Screens → Last gesture** shows what the last gesture did,
+  step by step; **Button test** shows how each button is reported.
 - Launchers never move. If a screen has no app, there's nothing to move
   there; nothing pops up.
 - Moving an app to the bottom screen wakes it: a black (asleep) bottom
@@ -171,8 +178,8 @@ display, plus a 1×1 pixel watcher that notices touches there.
   it and only until the name is found (it's saved on the device); and GitHub
   only when you check for updates.
 - The accessibility service reads which app is open and notices touches on
-  the bottom screen. With screen gestures on, it reacts to Start and the
-  D-pad only while Start is held; every other button passes through
+  the bottom screen. With screen gestures on, it reacts to Start, and takes all
+  controller input only while Start is held; every other button passes through
   untouched. It doesn't record keystrokes or read screen text.
 - With the charging loop fix on, ThorControls listens for charger
   connect/disconnect events and changes only AYN's `is_charging_separation`

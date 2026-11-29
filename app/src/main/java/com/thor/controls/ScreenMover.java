@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.graphics.PixelFormat;
 import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -12,7 +13,11 @@ import android.util.Log;
 import android.util.SparseArray;
 import android.view.Display;
 import android.view.KeyCharacterMap;
+import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowManager;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 
@@ -29,13 +34,14 @@ import java.util.regex.Pattern;
  * Start button gestures for moving apps between the Thor's screens:
  *
  *   hold Start (0.5 s) and let go   swap the top and bottom screens' front apps
- *   hold Start + bottom face button move the top screen's app to the bottom
- *   hold Start + top face button    move the bottom screen's app to the top
- *                                   (counts as soon as Start is down)
+ *   hold Start + D-pad down (or A)  move the top screen's app to the bottom
+ *   hold Start + D-pad up (or Y)    move the bottom screen's app to the top
  *
- * The Thor's D-pad reports as a joystick axis, which an accessibility
- * service can't see on Android 13, so the face buttons are used instead
- * (D-pad keys still work on devices that send them as buttons).
+ * While Start is held (after 0.2 s), ThorControls takes the controller: a
+ * tiny focused window receives all controller input, so nothing reaches the
+ * game until Start is let go. That window also reads the D-pad, which the
+ * Thor reports as a joystick axis (an accessibility service only sees buttons
+ * on Android 13). A quick Start tap never takes the controller.
  *   quick Start tap                 passed on to the game as a normal press
  *
  * Nothing pops up: if a screen has no app (only its launcher), there is
@@ -46,6 +52,8 @@ import java.util.regex.Pattern;
 final class ScreenMover {
     private static final String TAG = "ThorControls";
     private static final long HOLD_MS = 500L;
+    /** Holding Start this long takes the controller (a tap stays a tap). */
+    private static final long GRAB_MS = 200L;
     private static final int THOR_BOTTOM_DISPLAY = 4;
     /** Bottom and top face buttons in the Thor's Xbox-style layout. */
     static final int MOVE_DOWN_BUTTON = KeyEvent.KEYCODE_BUTTON_A;
@@ -57,6 +65,16 @@ final class ScreenMover {
     private final ProfileStore profiles;
     private final BottomScreenSleeper sleeper;
     private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable grab = this::grabController;
+    /** Controller-grab windows, one per screen (whichever has controller focus). Main thread. */
+    private final List<View> grabbers = new ArrayList<>();
+    private final List<WindowManager> grabberWindows = new ArrayList<>();
+    private float hatY;                           // main thread only
+    private boolean sawHat;                       // main thread only
+    /** True while ThorControls holds the controller (the service ignores that window). */
+    private static volatile boolean grabbing;
+
+    static boolean isGrabbing() { return grabbing; }
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ThorControls-Screens");
         t.setDaemon(true);
@@ -95,7 +113,10 @@ final class ScreenMover {
         this.sleeper = sleeper;
     }
 
-    void stop() { worker.shutdownNow(); }
+    void stop() {
+        releaseController();
+        worker.shutdownNow();
+    }
 
     // ------------------------------------------------------------ buttons
 
@@ -109,11 +130,13 @@ final class ScreenMover {
             KeyEvent copy = new KeyEvent(event);
             service.getMainExecutor().execute(() -> s.seen(copy));
             startHeld = false;
+            releaseController();
             return false;                               // pass everything through while testing
         }
         if (action == KeyEvent.ACTION_UP && swallowUp.remove(code)) return true;
         if (!profiles.screenGesturesEnabled()) {
             startHeld = false;
+            releaseController();
             return false;
         }
         if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD
@@ -125,11 +148,14 @@ final class ScreenMover {
                     startHeld = true;
                     used = false;
                     startDownAt = SystemClock.uptimeMillis();
+                    main.removeCallbacks(grab);
+                    main.postDelayed(grab, GRAB_MS);
                 }
                 return true;
             }
             if (action == KeyEvent.ACTION_UP && startHeld) {
                 startHeld = false;
+                releaseController();
                 long held = SystemClock.uptimeMillis() - startDownAt;
                 if (used) return true;                       // a move already happened
                 if (held < HOLD_MS) replayStart();           // a normal Start press
@@ -150,7 +176,89 @@ final class ScreenMover {
             }
             return true;
         }
+        if (startHeld) {                                  // nothing else reaches the game meanwhile
+            if (action == KeyEvent.ACTION_DOWN) swallowUp.add(code);
+            return true;
+        }
         return false;
+    }
+
+    // ------------------------------------------------------------ taking the controller
+
+    /**
+     * Start is still held: put a tiny focused window in front of the game, so
+     * the D-pad (a joystick axis) and every other input come to us instead.
+     */
+    private void grabController() {
+        if (!startHeld || !grabbers.isEmpty()) return;
+        hatY = 0f;
+        sawHat = false;
+        grabbing = true;
+        DisplayManager dm = service.getSystemService(DisplayManager.class);
+        if (dm == null) return;
+        for (Display display : dm.getDisplays()) {
+            if (display.getState() != Display.STATE_ON) continue;
+            try {
+                android.content.Context context = display.getDisplayId() == Display.DEFAULT_DISPLAY
+                        ? service : service.createWindowContext(display,
+                                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null);
+                WindowManager wm = context.getSystemService(WindowManager.class);
+                View view = grabWindow(context);
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(1, 1,
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                        PixelFormat.TRANSLUCENT);
+                lp.gravity = Gravity.TOP | Gravity.START;
+                lp.setTitle("ThorControls controller grab");
+                wm.addView(view, lp);
+                grabbers.add(view);
+                grabberWindows.add(wm);
+                view.requestFocus();
+            } catch (RuntimeException e) {
+                Log.w(TAG, "Couldn't take the controller on display " + display.getDisplayId(), e);
+            }
+        }
+    }
+
+    /** A tiny focusable window that swallows all controller input and reads the D-pad. */
+    private View grabWindow(android.content.Context context) {
+        View view = new View(context);
+        view.setFocusable(true);
+        view.setFocusableInTouchMode(true);
+        view.setOnGenericMotionListener((v, e) -> {
+            float y = e.getAxisValue(MotionEvent.AXIS_HAT_Y);
+            if (startHeld && y != hatY) {
+                sawHat = true;
+                if (y > 0.5f && hatY <= 0.5f) {
+                    used = true;
+                    run(this::moveDown, true, "Move down (D-pad)");
+                } else if (y < -0.5f && hatY >= -0.5f) {
+                    used = true;
+                    run(this::moveUp, false, "Move up (D-pad)");
+                }
+                hatY = y;
+            }
+            return true;                                  // the game gets no stick or D-pad input
+        });
+        view.setOnKeyListener((v, keyCode, e) -> true);   // nor any other button
+        return view;
+    }
+
+    /** Start let go: hand the controller back to the game. */
+    private void releaseController() {
+        main.removeCallbacks(grab);
+        for (int i = 0; i < grabbers.size(); i++) {
+            try {
+                grabberWindows.get(i).removeViewImmediate(grabbers.get(i));
+            } catch (RuntimeException ignored) {
+                // Already gone with its display.
+            }
+        }
+        grabbers.clear();
+        grabberWindows.clear();
+        // Let the focus change settle before the service listens to us again.
+        main.postDelayed(() -> { if (grabbers.isEmpty()) grabbing = false; }, 300);
     }
 
     private void replayStart() {
@@ -199,34 +307,52 @@ final class ScreenMover {
         Display bottom = bottomDisplay();
         if (bottom == null || bottom.getState() != Display.STATE_ON) return;
         Set<String> ignored = ignoredPackages();
-        String topPkg = frontApp(Display.DEFAULT_DISPLAY, ignored);
-        String bottomPkg = frontApp(bottom.getDisplayId(), ignored);
+        Front topApp = frontApp(Display.DEFAULT_DISPLAY, ignored);
+        Front bottomApp = frontApp(bottom.getDisplayId(), ignored);
         int bottomId = bottom.getDisplayId();
+        String controller = grabbers.isEmpty() ? "not taken" : "taken on " + grabbers.size()
+                + " screen(s), D-pad " + (sawHat ? "seen" : "not seen");
         worker.execute(() -> {
             StringBuilder r = new StringBuilder(what)
-                    .append("\nTop app: ").append(topPkg == null ? "none (launcher)" : topPkg)
-                    .append("\nBottom app (display ").append(bottomId).append("): ")
-                    .append(bottomPkg == null ? "none (launcher)" : bottomPkg);
-            String list = RateController.taskList();
-            if (list == null) {
-                report(r.append("\nApp list: no answer from AYN's bridge").toString());
-                return;
+                    .append("\nController: ").append(controller)
+                    .append("\nTop app: ").append(describe(topApp))
+                    .append("\nBottom app (display ").append(bottomId).append("): ").append(describe(bottomApp));
+            RootTask top = topApp != null && topApp.taskId > 0
+                    ? new RootTask(topApp.taskId, Display.DEFAULT_DISPLAY) : null;
+            RootTask low = bottomApp != null && bottomApp.taskId > 0
+                    ? new RootTask(bottomApp.taskId, bottomId) : null;
+            boolean needList = (topApp != null && top == null) || (bottomApp != null && low == null);
+            if (needList) {
+                // Fallback: find the tasks in Android's task list (through AYN's bridge).
+                String list = RateController.taskList();
+                if (list == null) {
+                    report(r.append("\nTask list: no answer from AYN's bridge").toString());
+                    return;
+                }
+                List<RootTask> tasks = RootTask.parse(list);
+                r.append("\nTask list: ").append(list.length()).append(" characters, ")
+                        .append(tasks.size()).append(" root tasks");
+                for (int i = 0; i < Math.min(6, tasks.size()); i++)
+                    r.append("\n  ").append(tasks.get(i).id).append(" on ")
+                            .append(tasks.get(i).displayId).append(": ").append(tasks.get(i).packages);
+                if (tasks.isEmpty()) {
+                    String start = list.trim();
+                    r.append("\nList starts with: ").append(start.isEmpty() ? "(empty)"
+                            : start.substring(0, Math.min(200, start.length())));
+                }
+                if (top == null && topApp != null) top = RootTask.find(tasks, Display.DEFAULT_DISPLAY, topApp.pkg);
+                if (low == null && bottomApp != null) low = RootTask.find(tasks, bottomId, bottomApp.pkg);
             }
-            List<RootTask> tasks = RootTask.parse(list);
-            r.append("\nApp list: ").append(list.length()).append(" characters, ")
-                    .append(tasks.size()).append(" root tasks");
-            if (tasks.isEmpty()) {
-                String start = list.trim();
-                r.append("\nList starts with: ").append(start.isEmpty() ? "(empty)"
-                        : start.substring(0, Math.min(160, start.length())));
-            }
-            RootTask top = RootTask.find(tasks, Display.DEFAULT_DISPLAY, topPkg);
-            RootTask low = RootTask.find(tasks, bottomId, bottomPkg);
-            r.append("\nTop task: ").append(top == null ? "not found" : top.id)
-                    .append(", bottom task: ").append(low == null ? "not found" : low.id);
+            r.append("\nTop task: ").append(top == null ? "none" : top.id)
+                    .append(", bottom task: ").append(low == null ? "none" : low.id);
             String result = move.run(top, low, bottomId);
             report(r.append("\nResult: ").append(result).toString());
         });
+    }
+
+    private static String describe(Front app) {
+        if (app == null) return "none (launcher)";
+        return app.pkg + (app.taskId > 0 ? " (task " + app.taskId + ")" : " (task unknown)");
     }
 
     /** Returns a short result for the report. */
@@ -268,8 +394,19 @@ final class ScreenMover {
 
     // ------------------------------------------------------------ screens
 
-    /** Package of the app actually shown in front on a display (not a launcher or system UI). */
-    private String frontApp(int displayId, Set<String> ignored) {
+    /** The app shown in front on a screen: its package and, when Android tells us, its task. */
+    static final class Front {
+        final String pkg;
+        final int taskId;   // -1 = unknown, look it up in the task list
+
+        Front(String pkg, int taskId) {
+            this.pkg = pkg;
+            this.taskId = taskId;
+        }
+    }
+
+    /** The front app on a display (not a launcher or system UI), or null. */
+    private Front frontApp(int displayId, Set<String> ignored) {
         try {
             SparseArray<List<AccessibilityWindowInfo>> all = service.getWindowsOnAllDisplays();
             List<AccessibilityWindowInfo> windows = all.get(displayId);
@@ -279,12 +416,32 @@ final class ScreenMover {
                 AccessibilityNodeInfo root = window.getRoot();
                 if (root == null || root.getPackageName() == null) continue;
                 String pkg = root.getPackageName().toString();
-                return ignored.contains(pkg) ? null : pkg;   // front window is a launcher: nothing to move
+                if (ignored.contains(pkg)) return null;   // front window is a launcher: nothing to move
+                return new Front(pkg, taskIdOf(window));
             }
         } catch (RuntimeException e) {
             Log.w(TAG, "Could not read the screens", e);
         }
         return null;
+    }
+
+    private static java.lang.reflect.Method taskIdMethod;
+    private static boolean taskIdLookedUp;
+
+    /** The window's task, from Android itself (no task list needed); -1 if unavailable. */
+    private static int taskIdOf(AccessibilityWindowInfo window) {
+        try {
+            if (!taskIdLookedUp) {
+                taskIdLookedUp = true;
+                taskIdMethod = AccessibilityWindowInfo.class.getMethod("getTaskId");
+            }
+            if (taskIdMethod == null) return -1;
+            Object id = taskIdMethod.invoke(window);
+            return id instanceof Integer && (Integer) id > 0 ? (Integer) id : -1;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
+            taskIdMethod = null;
+            return -1;
+        }
     }
 
     /** Launchers (incl. the bottom screen's home) and system UI never move. */
@@ -332,7 +489,7 @@ final class ScreenMover {
         static List<RootTask> parse(String text) {
             List<RootTask> result = new ArrayList<>();
             RootTask current = null;
-            for (String line : text.split("\n")) {
+            for (String line : text.split("\r?\n")) {
                 Matcher header = HEADER.matcher(line);
                 if (header.find()) {
                     current = new RootTask(Integer.parseInt(header.group(1)), Integer.parseInt(header.group(2)));
