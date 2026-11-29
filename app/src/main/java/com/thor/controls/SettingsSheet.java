@@ -18,7 +18,6 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
-import android.widget.Switch;
 import android.widget.TextView;
 
 /** Full-screen settings: bottom screen, permissions, updates and backups. */
@@ -59,7 +58,7 @@ final class SettingsSheet {
 
         ScrollView scroll = new ScrollView(activity);
         scroll.setClipToPadding(false);
-        scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        Ui.still(scroll);
         body = new LinearLayout(activity);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(32));
@@ -74,6 +73,7 @@ final class SettingsSheet {
             window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Ui.BG));
         }
         dialog.setOnDismissListener(d -> activity.onSettingsClosed());
+        Ui.still(dialog);
         refresh();
         dialog.show();
     }
@@ -92,9 +92,10 @@ final class SettingsSheet {
     private void drawBottomScreen() {
         body.addView(ui.heading("Bottom screen"));
         boolean on = profiles.bottomSleepEnabled();
-        Switch toggle = ui.toggle(on);
-        toggle.setOnCheckedChangeListener((b, enabled) -> {
-            profiles.setBottomSleepEnabled(enabled);
+        TextView toggle = ui.onOff(on);
+        toggle.setContentDescription("Bottom screen sleep");
+        toggle.setOnClickListener(v -> {
+            profiles.setBottomSleepEnabled(!on);
             refresh();
         });
         row("Sleep when not touched", on

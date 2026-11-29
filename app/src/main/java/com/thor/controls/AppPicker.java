@@ -12,7 +12,6 @@ import android.view.ViewGroup;
 import android.view.Window;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -127,10 +126,9 @@ final class AppPicker {
 
         ListView list = new ListView(activity);
         list.setDivider(null);
-        list.setSelector(new ColorDrawable(0x24FFFFFF));
+        list.setSelector(new ColorDrawable(0));   // nothing lights up on touch
         list.setCacheColorHint(0);
-        list.setFastScrollEnabled(true);
-        list.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        Ui.still(list);
         list.setClipToPadding(false);
         list.setPadding(0, 0, 0, ui.dp(24));
         list.setAdapter(adapter);
@@ -143,6 +141,7 @@ final class AppPicker {
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
             window.setBackgroundDrawable(new ColorDrawable(Ui.BG));
         }
+        Ui.still(dialog);
         dialog.setOnDismissListener(d -> {
             if (!selected.equals(initial)) {
                 profiles.setSelectedApps(selected);
@@ -211,7 +210,7 @@ final class AppPicker {
             AppCatalog.App app = shown.get(position);
             row.name.setText(app.label);
             row.pkg.setText(app.packageName);
-            row.check.setChecked(selected.contains(app.packageName));
+            ui.setTicked(row.check, selected.contains(app.packageName));
             icons.load(row.icon, app.packageName);
             return row.view;
         }
@@ -223,7 +222,7 @@ final class AppPicker {
         final ImageView icon = new ImageView(activity);
         final TextView name = ui.text("", 15, Ui.WHITE, true);
         final TextView pkg = ui.text("", 11, Ui.MUTED, false);
-        final CheckBox check = new CheckBox(activity);
+        final TextView check = ui.tickBox(false);
 
         Row() {
             view.setGravity(Gravity.CENTER_VERTICAL);
@@ -244,10 +243,10 @@ final class AppPicker {
             labels.addView(pkg);
             view.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             // The whole row toggles; the box only shows the state.
-            check.setClickable(false);
-            check.setFocusable(false);
-            check.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
-            view.addView(check);
+            LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24));
+            cp.leftMargin = ui.dp(12);
+            cp.rightMargin = ui.dp(6);
+            view.addView(check, cp);
             view.setTag(this);
         }
     }

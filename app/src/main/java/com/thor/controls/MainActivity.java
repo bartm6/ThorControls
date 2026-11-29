@@ -21,8 +21,6 @@ import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ListView;
-import android.widget.PopupMenu;
-import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -53,7 +51,7 @@ public final class MainActivity extends Activity {
     private Ui ui;
     private IconCache icons;
     private SettingsSheet settings;
-    private Switch power;
+    private TextView power;
     private ListView list;
     private LinearLayout setupBanner;
 
@@ -89,9 +87,7 @@ public final class MainActivity extends Activity {
         list.setCacheColorHint(Color.TRANSPARENT);
         list.setItemsCanFocus(true);
         list.setClipToPadding(false);
-        list.setScrollBarStyle(View.SCROLLBARS_OUTSIDE_OVERLAY);
-        list.setVerticalScrollBarEnabled(false);
-        list.setOverScrollMode(View.OVER_SCROLL_NEVER);   // no rubber-band stretch at the ends
+        Ui.still(list);   // no stretch, no fading scroll bar
         list.setPadding(ui.dp(20), 0, ui.dp(20), ui.dp(32));
         setupBanner = new LinearLayout(this);
         setupBanner.setOrientation(LinearLayout.VERTICAL);
@@ -137,10 +133,11 @@ public final class MainActivity extends Activity {
         gear.setOnClickListener(v -> settings.show());
         bar.addView(gear, new LinearLayout.LayoutParams(ui.dp(44), ui.dp(44)));
 
-        power = ui.toggle(profiles.enabled());
+        power = ui.onOff(profiles.enabled());
         power.setContentDescription("Automatic refresh rate switching");
-        power.setOnCheckedChangeListener((b, on) -> {
-            if (profiles.enabled() != on) profiles.setEnabled(on);
+        power.setOnClickListener(v -> {
+            boolean on = !profiles.enabled();
+            profiles.setEnabled(on);
             showPower(on);
         });
         LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(
@@ -152,7 +149,7 @@ public final class MainActivity extends Activity {
 
     /** Off: the list fades back, so it is obvious nothing is being switched. */
     private void showPower(boolean on) {
-        if (power.isChecked() != on) power.setChecked(on);
+        ui.setOnOff(power, on);
         if (list != null) list.setAlpha(on ? 1f : 0.45f);
     }
 
@@ -396,17 +393,12 @@ public final class MainActivity extends Activity {
 
         TextView more = ui.textButton("Edit", Ui.MUTED);
         more.setContentDescription("Rename or delete the group " + category);
-        more.setOnClickListener(v -> {
-            PopupMenu menu = new PopupMenu(this, more);
-            menu.getMenu().add(0, 1, 0, "Rename");
-            menu.getMenu().add(0, 2, 1, "Delete group");
-            menu.setOnMenuItemClickListener(item -> {
-                if (item.getItemId() == 1) editCategory(category, null);
-                else confirmRemoveCategory(category);
-                return true;
-            });
-            menu.show();
-        });
+        more.setOnClickListener(v -> new AlertDialog.Builder(this)
+                .setTitle(category)
+                .setItems(new String[] { "Rename", "Delete group" }, (d, which) -> {
+                    if (which == 0) editCategory(category, null);
+                    else confirmRemoveCategory(category);
+                }).show());
         heading.addView(more);
         return heading;
     }
@@ -675,43 +667,44 @@ public final class MainActivity extends Activity {
                 }).show();
     }
 
-    /** Tap on an app's name: groups and remove. */
+    /** Tap on an app's name: groups and remove. Opens instantly (no popup animation). */
     private void showAppMenu(Profile app, View anchor) {
         String pkg = app.packageName;
-        PopupMenu menu = new PopupMenu(this, anchor);
-        android.view.Menu items = menu.getMenu();
-        final int newGroupId = 2, leaveGroupId = 3, removeId = 4, firstGroupId = 100;
         String current = profiles.categoryFor(pkg);
-        List<String> groups = profiles.categories();
-        for (int i = 0; i < groups.size(); i++)
-            if (!groups.get(i).equals(current))
-                items.add(1, firstGroupId + i, i, "Move to " + groups.get(i));
-        items.add(1, newGroupId, groups.size(), "New group…");
-        if (!current.isEmpty()) items.add(1, leaveGroupId, groups.size() + 1, "Remove from " + current);
-        items.add(2, removeId, 0, "Remove from list");
-        menu.setOnMenuItemClickListener(item -> {
-            int id = item.getItemId();
-            if (id == newGroupId) {
-                editCategory(null, pkg);
-            } else if (id == leaveGroupId) {
+        List<String> options = new ArrayList<>();
+        List<Runnable> actions = new ArrayList<>();
+        for (String group : profiles.categories()) {
+            if (group.equals(current)) continue;
+            options.add("Move to " + group);
+            actions.add(() -> {
+                expanded.remove(pkg);   // moving closes the dropdown
+                profiles.setCategory(pkg, group);
+                refresh(pkg);
+            });
+        }
+        options.add("New group…");
+        actions.add(() -> editCategory(null, pkg));
+        if (!current.isEmpty()) {
+            options.add("Remove from " + current);
+            actions.add(() -> {
                 expanded.remove(pkg);
                 profiles.setCategory(pkg, "");
                 refresh(pkg);
-            } else if (id == removeId) {
-                Set<String> chosen = profiles.selectedApps();
-                chosen.remove(pkg);
-                profiles.setSelectedApps(chosen);
-                expanded.remove(pkg);
-                refresh(pkg);
-                Toast.makeText(this, app.name + " removed. Add it again with Choose apps.",
-                        Toast.LENGTH_SHORT).show();
-            } else if (id >= firstGroupId) {
-                expanded.remove(pkg);   // moving closes the dropdown
-                profiles.setCategory(pkg, groups.get(id - firstGroupId));
-                refresh(pkg);
-            }
-            return true;
+            });
+        }
+        options.add("Remove from list");
+        actions.add(() -> {
+            Set<String> chosen = profiles.selectedApps();
+            chosen.remove(pkg);
+            profiles.setSelectedApps(chosen);
+            expanded.remove(pkg);
+            refresh(pkg);
+            Toast.makeText(this, app.name + " removed. Add it again with Choose apps.",
+                    Toast.LENGTH_SHORT).show();
         });
-        menu.show();
+        new AlertDialog.Builder(this)
+                .setTitle(app.name)
+                .setItems(options.toArray(new String[0]), (d, which) -> actions.get(which).run())
+                .show();
     }
 }

@@ -1,7 +1,6 @@
 package com.thor.controls;
 
 import android.content.Context;
-import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -15,7 +14,6 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.Switch;
 import android.widget.TextView;
 
 /**
@@ -94,19 +92,32 @@ final class Ui {
     }
 
     /**
-     * Plain press and d-pad focus feedback: a lighter layer while pressed or
-     * focused, switched instantly. No ripple, no animation.
+     * Background with a d-pad focus highlight only. Nothing changes on touch,
+     * so starting a scroll never flashes a row. No ripple, no animation.
      */
     Drawable pressable(Drawable content, int radius) {
         Drawable base = content != null ? content : new ColorDrawable(Color.TRANSPARENT);
         Drawable highlight = new LayerDrawable(new Drawable[] { base, rounded(PRESS, radius, 0) });
         StateListDrawable states = new StateListDrawable();
-        states.addState(new int[] { android.R.attr.state_pressed }, highlight);
         states.addState(new int[] { android.R.attr.state_focused }, highlight);
         states.addState(new int[0], base);
         states.setEnterFadeDuration(0);
         states.setExitFadeDuration(0);
         return states;
+    }
+
+    /** No motion at all on a scrolling container: no stretch, no fading scroll bar or edges. */
+    static void still(View scroller) {
+        scroller.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        scroller.setVerticalScrollBarEnabled(false);
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.setVerticalFadingEdgeEnabled(false);
+        scroller.setHorizontalFadingEdgeEnabled(false);
+    }
+
+    /** Dialogs appear and disappear instantly. */
+    static void still(android.app.Dialog dialog) {
+        if (dialog.getWindow() != null) dialog.getWindow().setWindowAnimations(0);
     }
 
     void makePressable(View view, int radius) {
@@ -171,14 +182,35 @@ final class Ui {
         return chip;
     }
 
-    Switch toggle(boolean on) {
-        Switch s = new Switch(context);
-        s.setChecked(on);
-        s.setThumbTintList(new ColorStateList(new int[][] {
-                { android.R.attr.state_checked }, {} }, new int[] { WHITE, MUTED }));
-        s.setTrackTintList(new ColorStateList(new int[][] {
-                { android.R.attr.state_checked }, {} }, new int[] { SUCCESS, DIVIDER }));
-        return s;
+    /** Static On/Off pill (no sliding knob). Update it with {@link #setOnOff}. */
+    TextView onOff(boolean on) {
+        TextView v = text("", 13, WHITE, true);
+        v.setGravity(Gravity.CENTER);
+        v.setMinWidth(dp(56));
+        v.setMinHeight(dp(32));
+        v.setPadding(dp(12), 0, dp(12), 0);
+        v.setFocusable(true);
+        setOnOff(v, on);
+        return v;
+    }
+
+    void setOnOff(TextView v, boolean on) {
+        v.setText(on ? "On" : "Off");
+        v.setTextColor(on ? BG : MUTED);
+        v.setBackground(pressable(rounded(on ? SUCCESS : CARD, 16, on ? 0 : DIVIDER), 16));
+    }
+
+    /** Static tick box (no animated check). Update it with {@link #setTicked}. */
+    TextView tickBox(boolean ticked) {
+        TextView v = text("", 14, BG, true);
+        v.setGravity(Gravity.CENTER);
+        setTicked(v, ticked);
+        return v;
+    }
+
+    void setTicked(TextView v, boolean ticked) {
+        v.setText(ticked ? "✓" : "");
+        v.setBackground(rounded(ticked ? ACCENT : Color.TRANSPARENT, 6, ticked ? 0 : MUTED));
     }
 
     /** Colour of a refresh rate; 0 (manual / inherit) is neutral. */
