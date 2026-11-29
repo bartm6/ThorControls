@@ -1,12 +1,12 @@
 package com.thor.controls;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.PixelFormat;
-import android.graphics.Point;
-import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -14,8 +14,8 @@ import android.os.SystemClock;
 import android.util.Log;
 import android.util.SparseArray;
 import android.view.Display;
-import android.view.KeyCharacterMap;
 import android.view.Gravity;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -33,35 +33,28 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Start button gestures for moving apps between the Thor's screens:
+ * Button gestures for moving apps between the Thor's screens. The hold button
+ * is Start or Back (Settings):
  *
- *   hold Start (0.5 s) and let go   swap the top and bottom screens' front apps
- *   hold Start + D-pad down (or A)  move the top screen's app to the bottom
- *   hold Start + D-pad up (or Y)    move the bottom screen's app to the top
+ *   hold it (0.5 s) and let go      swap the top and bottom screens' front apps
+ *   hold it + D-pad down (or A)     move the top screen's app to the bottom
+ *   hold it + D-pad up (or Y)       move the bottom screen's app to the top
+ *   quick tap                       passed on as a normal press
  *
- * While Start is held (after 0.2 s), ThorControls takes the controller: a
- * tiny focused window receives all controller input, so nothing reaches the
- * game until Start is let go. That window also reads the D-pad, which the
- * Thor reports as a joystick axis (an accessibility service only sees buttons
- * on Android 13). A quick Start tap never takes the controller.
- *   quick Start tap                 passed on to the game as a normal press
- *
- * Nothing pops up: if a screen has no app (only its launcher), there is
- * nothing to move there. Apps keep running while they move. Buttons arrive
- * through the accessibility key filter (main thread); moves run through AYN's
- * system bridge on a worker thread.
+ * While the button is held (after 0.2 s), a tiny focused window takes the
+ * controller, so nothing reaches the game; it also reads the D-pad, which the
+ * Thor reports as a joystick axis that an accessibility service can't see.
+ * The default launchers never move. With gestures off, button presses don't
+ * pass through ThorControls at all (the key filter is switched off).
  */
 final class ScreenMover {
     private static final String TAG = "ThorControls";
     private static final long HOLD_MS = 500L;
-    /** Holding Start this long takes the controller (a tap stays a tap). */
+    /** Holding the button this long takes the controller (a tap stays a tap). */
     private static final long GRAB_MS = 200L;
-    /** After a move, how long apps get to resize before the size check in the report. */
-    private static final long FIT_CHECK_MS = 1_500L;
     private static final int THOR_BOTTOM_DISPLAY = 4;
-    /** Bottom and top face buttons in the Thor's Xbox-style layout. */
-    static final int MOVE_DOWN_BUTTON = KeyEvent.KEYCODE_BUTTON_A;
-    static final int MOVE_UP_BUTTON = KeyEvent.KEYCODE_BUTTON_Y;
+    private static final int MOVE_DOWN_BUTTON = KeyEvent.KEYCODE_BUTTON_A;
+    private static final int MOVE_UP_BUTTON = KeyEvent.KEYCODE_BUTTON_Y;
     /** How long to wait for a switched-off bottom screen to come on. */
     private static final long WAKE_TIMEOUT_MS = 3_000L;
 
@@ -70,51 +63,57 @@ final class ScreenMover {
     private final BottomScreenSleeper sleeper;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable grab = this::grabController;
-    /** Controller-grab windows, one per screen (whichever has controller focus). Main thread. */
-    private final List<View> grabbers = new ArrayList<>();
-    private final List<WindowManager> grabberWindows = new ArrayList<>();
-    private float hatY;                           // main thread only
-    private boolean sawHat;                       // main thread only
-    /** True while ThorControls holds the controller (the service ignores that window). */
-    private static volatile boolean grabbing;
-
-    static boolean isGrabbing() { return grabbing; }
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ThorControls-Screens");
         t.setDaemon(true);
         return t;
     });
+    /** True while ThorControls holds the controller (the service ignores that window). */
+    private static volatile boolean grabbing;
 
     // Main thread only.
-    private boolean startHeld;
-    private long startDownAt;
-    private boolean used;                         // a D-pad gesture happened during this hold
+    private boolean enabled;
+    private int holdButton = ProfileStore.HOLD_START;
+    private boolean held;
+    private long heldSince;
+    private boolean used;                         // a move happened during this hold
     private final Set<Integer> swallowUp = new HashSet<>();
-    /** Our own re-sent Start press passes through untouched until then. */
-    private long replayUntil;
+    private final List<View> grabbers = new ArrayList<>();
+    private final List<WindowManager> grabberWindows = new ArrayList<>();
+    private float hatY;
 
-    /** What happened during the last gesture, step by step (Settings > Last gesture). */
-    private static volatile String lastReport = "No gesture yet.";
-
-    static String lastReport() { return lastReport; }
-
-    private static void report(String text) {
-        lastReport = text;
-        Log.i(TAG, "Gesture: " + text.replace('\n', ' '));
-    }
-
-    /** Settings > Button test: sees every button the service gets; gestures pause meanwhile. */
-    interface Spy { void seen(KeyEvent event); }
-
-    private static volatile Spy spy;
-
-    static void watch(Spy s) { spy = s; }
-    static void stopWatching() { spy = null; }
+    static boolean isGrabbing() { return grabbing; }
 
     ScreenMover(AccessibilityService service, ProfileStore profiles, BottomScreenSleeper sleeper) {
         this.service = service;
         this.profiles = profiles;
         this.sleeper = sleeper;
+        settingsChanged();
+    }
+
+    /**
+     * Gestures on: buttons pass through the key filter and apps are made resizable, so they
+     * fit the screen they move to. Off: neither, so nothing runs per button press.
+     */
+    void settingsChanged() {
+        enabled = profiles.screenGesturesEnabled();
+        holdButton = profiles.gestureButton();
+        held = false;
+        releaseController();
+        AccessibilityServiceInfo info = service.getServiceInfo();
+        if (info != null) {
+            int flags = enabled ? info.flags | AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+                    : info.flags & ~AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS;
+            if (flags != info.flags) {
+                info.flags = flags;
+                service.setServiceInfo(info);
+            }
+        }
+        boolean fit = enabled;
+        Context context = service.getApplicationContext();
+        worker.execute(() -> {
+            if (RateController.appsResizable(context) != fit) RateController.setAppsResizable(fit);
+        });
     }
 
     void stop() {
@@ -126,85 +125,71 @@ final class ScreenMover {
 
     /** From AccessibilityService.onKeyEvent. True = consume the event. Keep it fast. */
     boolean onKeyEvent(KeyEvent event) {
+        if (!enabled) return false;
         int code = event.getKeyCode();
         int action = event.getAction();
-
-        Spy s = spy;
-        if (s != null) {
-            KeyEvent copy = new KeyEvent(event);
-            service.getMainExecutor().execute(() -> s.seen(copy));
-            startHeld = false;
-            releaseController();
-            return false;                               // pass everything through while testing
-        }
         if (action == KeyEvent.ACTION_UP && swallowUp.remove(code)) return true;
-        if (!profiles.screenGesturesEnabled()) {
-            startHeld = false;
-            releaseController();
-            return false;
-        }
-        if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD
-                && SystemClock.uptimeMillis() < replayUntil) return false;   // our re-sent tap
+        // Injected keys (our re-sent tap, the on-screen Back button) aren't the controller.
+        if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) return false;
 
-        if (code == KeyEvent.KEYCODE_BUTTON_START) {
-            if (action == KeyEvent.ACTION_DOWN) {
-                if (event.getRepeatCount() == 0) {
-                    startHeld = true;
-                    used = false;
-                    startDownAt = SystemClock.uptimeMillis();
-                    main.removeCallbacks(grab);
-                    main.postDelayed(grab, GRAB_MS);
-                }
-                return true;
-            }
-            if (action == KeyEvent.ACTION_UP && startHeld) {
-                startHeld = false;
-                releaseController();
-                long held = SystemClock.uptimeMillis() - startDownAt;
-                if (used) return true;                       // a move already happened
-                if (held < HOLD_MS) replayStart();           // a normal Start press
-                else run(this::swap, true, "Swap (Start held " + held + " ms)");
-                return true;
-            }
-            return true;
-        }
-
-        boolean down = code == MOVE_DOWN_BUTTON || code == KeyEvent.KEYCODE_DPAD_DOWN;
-        boolean up = code == MOVE_UP_BUTTON || code == KeyEvent.KEYCODE_DPAD_UP;
-        if ((down || up) && startHeld) {                  // pressed while Start is held
+        if (code == holdButton) {
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
-                used = true;
-                swallowUp.add(code);
-                if (down) run(this::moveDown, true, "Move down");
-                else run(this::moveUp, false, "Move up");
+                held = true;
+                used = false;
+                heldSince = SystemClock.uptimeMillis();
+                main.removeCallbacks(grab);
+                main.postDelayed(grab, GRAB_MS);
+            } else if (action == KeyEvent.ACTION_UP) {
+                if (!held) return false;                  // its press went to the game
+                held = false;
+                releaseController();
+                if (!used) {
+                    if (SystemClock.uptimeMillis() - heldSince < HOLD_MS) replayTap();
+                    else run(this::swap, true);
+                }
             }
             return true;
         }
-        if (startHeld) {                                  // nothing else reaches the game meanwhile
-            if (action == KeyEvent.ACTION_DOWN) swallowUp.add(code);
-            return true;
+        if (!held) return false;
+        if (action == KeyEvent.ACTION_DOWN) {
+            swallowUp.add(code);                          // nothing reaches the game meanwhile
+            if (event.getRepeatCount() == 0) {
+                if (code == MOVE_DOWN_BUTTON || code == KeyEvent.KEYCODE_DPAD_DOWN) gestureDown();
+                else if (code == MOVE_UP_BUTTON || code == KeyEvent.KEYCODE_DPAD_UP) gestureUp();
+            }
         }
-        return false;
+        return true;
+    }
+
+    private void gestureDown() {
+        used = true;
+        run(this::moveDown, true);
+    }
+
+    private void gestureUp() {
+        used = true;
+        run(this::moveUp, false);
+    }
+
+    private void replayTap() {
+        if (holdButton == KeyEvent.KEYCODE_BACK) service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+        else worker.execute(() -> RateController.sendGamepadPress(holdButton));
     }
 
     // ------------------------------------------------------------ taking the controller
 
-    /**
-     * Start is still held: put a tiny focused window in front of the game, so
-     * the D-pad (a joystick axis) and every other input come to us instead.
-     */
+    /** The button is still held: a tiny focused window on each screen takes all controller input. */
     private void grabController() {
-        if (!startHeld || !grabbers.isEmpty()) return;
-        hatY = 0f;
-        sawHat = false;
-        grabbing = true;
+        if (!held || !grabbers.isEmpty()) return;
         DisplayManager dm = service.getSystemService(DisplayManager.class);
         if (dm == null) return;
+        hatY = 0f;
+        grabbing = true;
         for (Display display : dm.getDisplays()) {
             if (display.getState() != Display.STATE_ON) continue;
             try {
-                android.content.Context context = display.getDisplayId() == Display.DEFAULT_DISPLAY
-                        ? service : service.createWindowContext(display,
+                Context context = display.getDisplayId() == Display.DEFAULT_DISPLAY ? service
+                        : service.createWindowContext(display,
                                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null);
                 WindowManager wm = context.getSystemService(WindowManager.class);
                 View view = grabWindow(context);
@@ -214,7 +199,6 @@ final class ScreenMover {
                                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                         PixelFormat.TRANSLUCENT);
                 lp.gravity = Gravity.TOP | Gravity.START;
-                lp.setTitle("ThorControls controller grab");
                 wm.addView(view, lp);
                 grabbers.add(view);
                 grabberWindows.add(wm);
@@ -225,31 +209,24 @@ final class ScreenMover {
         }
     }
 
-    /** A tiny focusable window that swallows all controller input and reads the D-pad. */
-    private View grabWindow(android.content.Context context) {
+    /** Swallows all controller input and reads the D-pad (a joystick "hat" axis). */
+    private View grabWindow(Context context) {
         View view = new View(context);
         view.setFocusable(true);
         view.setFocusableInTouchMode(true);
         view.setOnGenericMotionListener((v, e) -> {
             float y = e.getAxisValue(MotionEvent.AXIS_HAT_Y);
-            if (startHeld && y != hatY) {
-                sawHat = true;
-                if (y > 0.5f && hatY <= 0.5f) {
-                    used = true;
-                    run(this::moveDown, true, "Move down (D-pad)");
-                } else if (y < -0.5f && hatY >= -0.5f) {
-                    used = true;
-                    run(this::moveUp, false, "Move up (D-pad)");
-                }
+            if (held && y != hatY) {
+                if (y > 0.5f && hatY <= 0.5f) gestureDown();
+                else if (y < -0.5f && hatY >= -0.5f) gestureUp();
                 hatY = y;
             }
-            return true;                                  // the game gets no stick or D-pad input
+            return true;
         });
-        view.setOnKeyListener((v, keyCode, e) -> true);   // nor any other button
+        view.setOnKeyListener((v, keyCode, e) -> true);
         return view;
     }
 
-    /** Start let go: hand the controller back to the game. */
     private void releaseController() {
         main.removeCallbacks(grab);
         for (int i = 0; i < grabbers.size(); i++) {
@@ -265,158 +242,73 @@ final class ScreenMover {
         main.postDelayed(() -> { if (grabbers.isEmpty()) grabbing = false; }, 300);
     }
 
-    private void replayStart() {
-        replayUntil = SystemClock.uptimeMillis() + 1_500L;
-        worker.execute(RateController::sendStartPress);
-    }
-
     // ------------------------------------------------------------ moves
 
+    private interface Move { void run(RootTask top, RootTask bottom, int bottomId); }
+
     /**
-     * Reads the screens on the main thread, then moves on the worker. A move
-     * that puts an app on the bottom screen first switches that screen on if
-     * it is off (top-only mode); a black "asleep" bottom screen is woken too.
+     * Reads the screens on the main thread, then moves on the worker. Moving an app to a
+     * switched-off bottom screen switches it on first; a black "asleep" one is woken.
      */
-    private void run(Move move, boolean toBottom, String what) {
+    private void run(Move move, boolean toBottom) {
         Display bottom = bottomDisplay();
-        if (bottom == null || bottom.getState() != Display.STATE_ON) {
-            if (!toBottom) {
-                report(what + "\nBottom screen is off: nothing to move up.");
-                return;
-            }
-            worker.execute(() -> {
-                if (!RateController.turnBottomScreenOn()) {
-                    report(what + "\nCouldn't switch the bottom screen on (bridge).");
-                    return;
-                }
-                long until = SystemClock.uptimeMillis() + WAKE_TIMEOUT_MS;
-                while (SystemClock.uptimeMillis() < until) {
-                    Display d = bottomDisplay();
-                    if (d != null && d.getState() == Display.STATE_ON) {
-                        sleepQuietly(300);            // let the screen settle
-                        main.post(() -> runOnScreens(move, what));
-                        return;
-                    }
-                    if (!sleepQuietly(100)) return;
-                }
-                report(what + "\nThe bottom screen didn't come on within 3 s.");
-            });
+        if (bottom != null && bottom.getState() == Display.STATE_ON) {
+            runOnScreens(move);
             return;
         }
-        runOnScreens(move, what);
-    }
-
-    /** Both screens are on: find the front apps and move. Main thread. */
-    private void runOnScreens(Move move, String what) {
-        Display bottom = bottomDisplay();
-        if (bottom == null || bottom.getState() != Display.STATE_ON) return;
-        Set<String> ignored = ignoredPackages();
-        String topApp = frontApp(Display.DEFAULT_DISPLAY, ignored);
-        String bottomApp = frontApp(bottom.getDisplayId(), ignored);
-        int bottomId = bottom.getDisplayId();
-        String controller = grabbers.isEmpty() ? "not taken" : "taken on " + grabbers.size()
-                + " screen(s), D-pad " + (sawHat ? "seen" : "not seen");
+        if (!toBottom) return;                            // nothing on a screen that's off
         worker.execute(() -> {
-            StringBuilder r = new StringBuilder(what)
-                    .append("\nController: ").append(controller)
-                    .append("\nTop app: ").append(topApp == null ? "none (launcher)" : topApp)
-                    .append("\nBottom app (display ").append(bottomId).append("): ")
-                    .append(bottomApp == null ? "none (launcher)" : bottomApp);
-            RootTask top = null;
-            RootTask low = null;
-            if (topApp != null || bottomApp != null) {
-                // Android moves apps by task number: look them up in its task list (AYN's bridge).
-                String list = RateController.taskList();
-                if (list == null) {
-                    report(r.append("\nTask list: no answer from AYN's bridge").toString());
+            if (!RateController.turnBottomScreenOn()) return;
+            long until = SystemClock.uptimeMillis() + WAKE_TIMEOUT_MS;
+            while (SystemClock.uptimeMillis() < until) {
+                Display d = bottomDisplay();
+                if (d != null && d.getState() == Display.STATE_ON) {
+                    if (sleepQuietly(300)) main.post(() -> runOnScreens(move));   // let it settle
                     return;
                 }
-                List<RootTask> tasks = RootTask.parse(list);
-                r.append("\nTask list: ").append(tasks.size()).append(" root tasks");
-                for (int i = 0; i < Math.min(6, tasks.size()); i++) {
-                    RootTask t = tasks.get(i);
-                    r.append("\n  ").append(t.id).append(" on ").append(t.displayId)
-                            .append(" (").append(t.type).append("): ").append(t.packages);
-                }
-                if (tasks.isEmpty()) {
-                    String head = list.trim();
-                    r.append("\nList starts with: ").append(head.isEmpty() ? "(empty)"
-                            : head.substring(0, Math.min(200, head.length())));
-                }
-                top = RootTask.find(tasks, Display.DEFAULT_DISPLAY, topApp);
-                low = RootTask.find(tasks, bottomId, bottomApp);
+                if (!sleepQuietly(100)) return;
             }
-            r.append("\nTop task: ").append(top == null ? "none" : top.id)
-                    .append(", bottom task: ").append(low == null ? "none" : low.id);
-            String result = move.run(top, low, bottomId);
-            report(r.append("\nResult: ").append(result).toString());
-            main.postDelayed(() -> reportFit(r, topApp, bottomApp), FIT_CHECK_MS);
         });
     }
 
-    /** Adds to the report whether each moved app took its new screen's size. Main thread. */
-    private void reportFit(StringBuilder r, String... packages) {
-        DisplayManager dm = service.getSystemService(DisplayManager.class);
-        SparseArray<List<AccessibilityWindowInfo>> all;
-        try {
-            all = service.getWindowsOnAllDisplays();
-        } catch (RuntimeException e) {
-            return;
-        }
-        for (String pkg : packages) {
-            if (pkg == null) continue;
-            for (int i = 0; i < all.size(); i++) {
-                Rect window = windowOf(all.valueAt(i), pkg);
-                Display display = dm == null ? null : dm.getDisplay(all.keyAt(i));
-                if (window == null || display == null) continue;
-                Point screen = new Point();
-                display.getRealSize(screen);
-                boolean fits = window.width() == screen.x;
-                r.append("\nSize of ").append(pkg).append(": ").append(window.width()).append('x')
-                        .append(window.height()).append(" on a ").append(screen.x).append('x')
-                        .append(screen.y).append(" screen").append(fits ? " (fits)" : " (kept its old size)");
-                break;
-            }
-        }
-        report(r.toString());
+    /** Both screens are on: find the front apps and move them. Main thread. */
+    private void runOnScreens(Move move) {
+        Display bottom = bottomDisplay();
+        if (bottom == null || bottom.getState() != Display.STATE_ON) return;
+        int bottomId = bottom.getDisplayId();
+        Set<String> ignored = ignoredPackages();
+        String topApp = frontApp(Display.DEFAULT_DISPLAY, ignored);
+        String bottomApp = frontApp(bottomId, ignored);
+        if (topApp == null && bottomApp == null) return;
+        worker.execute(() -> {
+            // Android moves apps by task number: find them in its task list (AYN's bridge).
+            String list = RateController.taskList();
+            if (list == null) return;
+            List<RootTask> tasks = RootTask.parse(list);
+            move.run(RootTask.find(tasks, Display.DEFAULT_DISPLAY, topApp),
+                    RootTask.find(tasks, bottomId, bottomApp), bottomId);
+        });
     }
 
-    private static Rect windowOf(List<AccessibilityWindowInfo> windows, String pkg) {
-        for (AccessibilityWindowInfo window : windows) {
-            if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
-            AccessibilityNodeInfo root = window.getRoot();
-            if (root == null || root.getPackageName() == null) continue;
-            if (!pkg.contentEquals(root.getPackageName())) continue;
-            Rect bounds = new Rect();
-            window.getBoundsInScreen(bounds);
-            return bounds;
+    private void swap(RootTask top, RootTask bottom, int bottomId) {
+        if (top != null) {
+            wakeBottom();
+            RateController.moveTask(top.id, bottomId);
         }
-        return null;
+        if (bottom != null) RateController.moveTask(bottom.id, Display.DEFAULT_DISPLAY);
     }
 
-    /** Returns a short result for the report. */
-    private interface Move { String run(RootTask top, RootTask bottom, int bottomId); }
-
-    private String swap(RootTask top, RootTask bottom, int bottomId) {
-        if (top == null && bottom == null) return "nothing to move";
-        if (top != null) wakeBottom();
-        boolean down = top == null || RateController.moveTask(top.id, bottomId);
-        boolean up = bottom == null || RateController.moveTask(bottom.id, Display.DEFAULT_DISPLAY);
-        return "swap " + (down && up ? "done" : "failed (down " + down + ", up " + up + ")");
-    }
-
-    private String moveDown(RootTask top, RootTask bottom, int bottomId) {
-        if (top == null) return "no top app to move";
+    private void moveDown(RootTask top, RootTask bottom, int bottomId) {
+        if (top == null) return;
         wakeBottom();
-        return RateController.moveTask(top.id, bottomId) ? "moved down" : "move failed";
+        RateController.moveTask(top.id, bottomId);
     }
 
-    private String moveUp(RootTask top, RootTask bottom, int bottomId) {
-        if (bottom == null) return "no bottom app to move";
-        return RateController.moveTask(bottom.id, Display.DEFAULT_DISPLAY) ? "moved up" : "move failed";
+    private void moveUp(RootTask top, RootTask bottom, int bottomId) {
+        if (bottom != null) RateController.moveTask(bottom.id, Display.DEFAULT_DISPLAY);
     }
 
-    /** Removes bottom screen sleep's black layer (main thread). */
+    /** Removes bottom screen sleep's black layer. */
     private void wakeBottom() {
         if (sleeper != null) main.post(sleeper::wake);
     }
@@ -433,7 +325,7 @@ final class ScreenMover {
 
     // ------------------------------------------------------------ screens
 
-    /** The front app on a display (not a launcher or system UI), or null. */
+    /** The front app on a display, or null if that is a launcher or system UI. */
     private String frontApp(int displayId, Set<String> ignored) {
         try {
             SparseArray<List<AccessibilityWindowInfo>> all = service.getWindowsOnAllDisplays();
@@ -444,8 +336,7 @@ final class ScreenMover {
                 AccessibilityNodeInfo root = window.getRoot();
                 if (root == null || root.getPackageName() == null) continue;
                 String pkg = root.getPackageName().toString();
-                if (ignored.contains(pkg)) return null;   // front window is a launcher: nothing to move
-                return pkg;
+                return ignored.contains(pkg) ? null : pkg;
             }
         } catch (RuntimeException e) {
             Log.w(TAG, "Could not read the screens", e);
@@ -460,8 +351,8 @@ final class ScreenMover {
         result.add("com.odin.dualscreen.assistant");
         result.add("com.odin.gameassistant");
         result.add("com.google.android.inputmethod.latin");
-        PackageManager pm = service.getPackageManager();
         // Only the default launchers: other apps that can be a launcher (ES-DE…) still move.
+        PackageManager pm = service.getPackageManager();
         for (String category : new String[] { Intent.CATEGORY_HOME, Intent.CATEGORY_SECONDARY_HOME }) {
             Intent home = new Intent(Intent.ACTION_MAIN).addCategory(category);
             ResolveInfo info = pm.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
@@ -481,14 +372,13 @@ final class ScreenMover {
         return null;
     }
 
-    /** One entry of "am stack list": a root task, its screen and the apps in it. */
+    /** One entry of "am stack list": a root task, its screen, its kind and the apps in it. */
     static final class RootTask {
         private static final Pattern HEADER =
                 Pattern.compile("^\\s*(?:RootTask|Stack) id=(\\d+)\\b.*?\\bdisplayId=(\\d+)");
+        private static final Pattern TYPE = Pattern.compile("mActivityType=(\\w+)");
         private static final Pattern APP =
                 Pattern.compile("(?:taskId=\\d+: |topActivity=ComponentInfo\\{)([A-Za-z0-9_.]+)/");
-
-        private static final Pattern TYPE = Pattern.compile("mActivityType=(\\w+)");
 
         final int id;
         final int displayId;
@@ -526,7 +416,7 @@ final class ScreenMover {
             return result;
         }
 
-        /** Front-most root task on the display holding the package (the list is front first). */
+        /** Front-most movable root task on the display holding the package (the list is front first). */
         static RootTask find(List<RootTask> tasks, int displayId, String pkg) {
             if (pkg == null) return null;
             for (RootTask task : tasks)

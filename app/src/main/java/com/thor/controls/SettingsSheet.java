@@ -20,15 +20,13 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-/** Full-screen settings: bottom screen, permissions, updates and backups. */
+/** Full-screen settings: missing permissions, bottom screen, charging, screens, app. */
 final class SettingsSheet {
     private final MainActivity activity;
     private final ProfileStore profiles;
     private final Ui ui;
     private Dialog dialog;
     private LinearLayout body;
-
-    private String grantResult;
 
     SettingsSheet(MainActivity activity, ProfileStore profiles) {
         this.activity = activity;
@@ -82,34 +80,22 @@ final class SettingsSheet {
     void refresh() {
         if (body == null) return;
         body.removeAllViews();
+        drawPermissions();
         drawBottomScreen();
         drawCharging();
         drawScreens();
-        drawPermissions();
         drawApp();
     }
 
-    // ------------------------------------------------------------ bottom screen
+    // ------------------------------------------------------------ sections
 
     private void drawBottomScreen() {
         body.addView(ui.heading("Bottom screen"));
         boolean on = profiles.bottomSleepEnabled();
-        TextView toggle = ui.onOff(on);
-        toggle.setContentDescription("Bottom screen sleep");
-        toggle.setOnClickListener(v -> {
-            profiles.setBottomSleepEnabled(!on);
-            refresh();
-        });
-        row("Sleep when not touched", on
-                ? "Double-tap the black screen to wake it."
-                : "Turns the bottom screen black after a while without a touch.", toggle, null);
-        if (on) {
-            TextView value = ui.text(shortSeconds(profiles.bottomSleepSeconds()), 15, Ui.ACCENT, true);
-            row("Sleep after", null, value, this::editSleepSeconds);
-            note("To keep it awake for a game, turn on Sleep off next to it in your list.");
-            if (!isMonitoringEnabled(activity))
-                note("Needs App detection, below.");
-        }
+        row("Sleep when idle", on ? "Double-tap to wake" : null,
+                onOff(on, "Bottom screen sleep", () -> profiles.setBottomSleepEnabled(!on)), null);
+        if (on) row("Sleep after", null,
+                ui.text(shortSeconds(profiles.bottomSleepSeconds()), 15, Ui.ACCENT, true), this::editSleepSeconds);
     }
 
     private void editSleepSeconds() {
@@ -149,7 +135,7 @@ final class SettingsSheet {
     }
 
     /** 45 → "45 s", 90 → "1 min 30 s", 3600 → "1 h". */
-    static String shortSeconds(int seconds) {
+    private static String shortSeconds(int seconds) {
         if (seconds < 60) return seconds + " s";
         int h = seconds / 3600, m = (seconds % 3600) / 60, s = seconds % 60;
         StringBuilder out = new StringBuilder();
@@ -159,213 +145,124 @@ final class SettingsSheet {
         return out.toString();
     }
 
-    // ------------------------------------------------------------ charging
-
     private void drawCharging() {
         body.addView(ui.heading("Charging"));
         boolean on = profiles.chargeFixEnabled();
-        TextView toggle = ui.onOff(on);
-        toggle.setContentDescription("Fix charging loop");
-        toggle.setOnClickListener(v -> {
-            profiles.setChargeFixEnabled(!on);
-            refresh();
-        });
-        row("Fix charging loop", "If the charger keeps connecting and disconnecting, Charging "
-                + "separation is switched off and on again automatically. Your setting is put back.",
-                toggle, null);
-
         long last = profiles.chargeFixLast();
-        String when = last == 0 ? "Hasn't run yet."
+        String detail = !on ? "Stops connect/disconnect loops" : last == 0 ? "Hasn't run yet"
                 : "Last run " + android.text.format.DateUtils.getRelativeTimeSpanString(last,
-                        System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS) + ".";
-        TextView run = ui.textButton("Run now", Ui.ACCENT);
-        run.setOnClickListener(v -> {
-            ChargingLoopGuard guard = ChargingLoopGuard.current();
-            if (guard == null) {
-                android.widget.Toast.makeText(activity, "Turn on App detection first, below",
-                        android.widget.Toast.LENGTH_LONG).show();
-                return;
-            }
-            guard.fixNow();
-            android.widget.Toast.makeText(activity, "Fixing… this takes up to a minute",
-                    android.widget.Toast.LENGTH_SHORT).show();
-        });
-        row("Fix it now", when, run, null);
-        if (on && !isMonitoringEnabled(activity)) note("Needs App detection, below.");
+                        System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS);
+        LinearLayout end = new LinearLayout(activity);
+        end.setGravity(Gravity.CENTER_VERTICAL);
+        if (on) {
+            TextView run = ui.textButton("Run", Ui.ACCENT);
+            run.setOnClickListener(v -> {
+                ChargingLoopGuard guard = ChargingLoopGuard.current();
+                if (guard != null) guard.fixNow();
+                toast(guard != null ? "Fixing… up to a minute" : "Turn on App detection first");
+            });
+            end.addView(run);
+        }
+        end.addView(onOff(on, "Fix charging loop", () -> profiles.setChargeFixEnabled(!on)));
+        row("Fix charging loop", detail, end, null);
     }
-
-    // ------------------------------------------------------------ screens
 
     private void drawScreens() {
         body.addView(ui.heading("Screens"));
         boolean on = profiles.screenGesturesEnabled();
-        TextView toggle = ui.onOff(on);
-        toggle.setContentDescription("Start button gestures");
-        toggle.setOnClickListener(v -> {
-            profiles.setScreenGesturesEnabled(!on);
-            refresh();
-        });
-        row("Start button gestures", "Hold Start and let go to swap the screens. Hold Start and "
-                + "press down (or A) to move the top app down, or up (or Y) to move the bottom app "
-                + "up. While Start is held, the game gets no other input. A quick Start tap still "
-                + "works in games.", toggle, null);
-        if (on && !isMonitoringEnabled(activity))
-            note("Needs App detection, below. After updating, turn App detection off and on once.");
-        boolean fit = RateController.appsResizable(activity);
-        TextView fitToggle = ui.onOff(fit);
-        fitToggle.setContentDescription("Fit apps to each screen");
-        fitToggle.setOnClickListener(v -> new Thread(() -> {
-            boolean done = RateController.setAppsResizable(!fit);
-            activity.runOnUiThread(() -> {
-                if (!done) android.widget.Toast.makeText(activity, "Couldn't change it (AYN bridge)",
-                        android.widget.Toast.LENGTH_SHORT).show();
-                else if (!fit) android.widget.Toast.makeText(activity, "Restart the Thor once to apply",
-                        android.widget.Toast.LENGTH_LONG).show();
-                refresh();
-            });
-        }, "fit-apps").start());
-        row("Fit apps to each screen", "Apps take the size of the screen they move to, instead of "
-                + "being cut off or getting side bars. Android's \"Force activities to be resizable\" "
-                + "option; needs one restart of the Thor. Some apps restart when moved.", fitToggle, null);
-        TextView test = ui.textButton("Test", Ui.ACCENT);
-        test.setOnClickListener(v -> buttonTest());
-        row("Button test", "Shows how the Thor reports each button you press.", test, null);
-        TextView last = ui.textButton("Show", Ui.ACCENT);
-        last.setOnClickListener(v -> new AlertDialog.Builder(activity)
-                .setTitle("Last gesture")
-                .setMessage(ScreenMover.lastReport())
-                .setPositiveButton("OK", null)
-                .show());
-        row("Last gesture", "What happened, step by step.", last, null);
+        int button = profiles.gestureButton();
+        String hold = button == ProfileStore.HOLD_BACK ? "Back" : "Start";
+        row("Screen gestures", on ? "Hold " + hold + ": let go to swap, add down or up to move" : null,
+                onOff(on, "Screen gestures", () -> {
+                    if (!on && !RateController.appsResizable(activity))
+                        toast("Restart the Thor once so apps fit both screens");
+                    profiles.setScreenGesturesEnabled(!on);
+                }), null);
+        if (on) row("Hold button", null, ui.segments(new String[] { "Start", "Back" },
+                button == ProfileStore.HOLD_BACK ? 1 : 0, "Hold button", index -> {
+                    profiles.setGestureButton(index == 1 ? ProfileStore.HOLD_BACK : ProfileStore.HOLD_START);
+                    refresh();
+                }), null);
     }
 
-    /**
-     * Lists every input while open: buttons the service sees (key filter) and
-     * joystick-style input only the app sees (a D-pad reported as a "hat" axis).
-     */
-    private void buttonTest() {
-        TextView log = ui.text("Press Start and the bottom and top face buttons…\n", 14, Ui.WHITE, false);
-        log.setPadding(ui.dp(24), ui.dp(12), ui.dp(24), ui.dp(12));
-        log.setMinLines(10);
-        log.setFocusable(true);
-        log.setFocusableInTouchMode(true);
-        java.util.ArrayDeque<String> lines = new java.util.ArrayDeque<>();
-        Runnable show = () -> log.setText(String.join("\n", lines));
-        java.util.function.Consumer<String> add = line -> {
-            if (lines.size() >= 12) lines.removeFirst();
-            lines.addLast(line);
-            show.run();
-        };
-        float[] hat = new float[2];
-        log.setOnGenericMotionListener((v, e) -> {
-            float x = e.getAxisValue(android.view.MotionEvent.AXIS_HAT_X);
-            float y = e.getAxisValue(android.view.MotionEvent.AXIS_HAT_Y);
-            if (x != hat[0] || y != hat[1]) {
-                hat[0] = x;
-                hat[1] = y;
-                String dir = y > 0.5f ? "down" : y < -0.5f ? "up" : x > 0.5f ? "right" : x < -0.5f ? "left" : "released";
-                add.accept("App: D-pad as joystick axis (hat): " + dir);
-            }
-            return true;
-        });
-        AlertDialog dialog = new AlertDialog.Builder(activity)
-                .setTitle("Button test")
-                .setView(log)
-                .setPositiveButton("Done", null)
-                .create();
-        dialog.setOnShowListener(d -> {
-            log.requestFocus();
-            ScreenMover.watch(event -> {
-                if (event.getAction() != android.view.KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0) return;
-                add.accept("Service: button " + android.view.KeyEvent.keyCodeToString(event.getKeyCode())
-                        .replace("KEYCODE_", "") + " (" + event.getKeyCode() + ")");
-            });
-        });
-        dialog.setOnDismissListener(d -> ScreenMover.stopWatching());
-        dialog.setOnKeyListener((d, keyCode, event) -> {
-            if (keyCode == android.view.KeyEvent.KEYCODE_BACK) return false;
-            return true;                                // keep buttons inside the test
-        });
-        dialog.show();
-    }
-
-    // ------------------------------------------------------------ permissions
-
+    /** Only what still needs allowing; nothing when all is set. */
     private void drawPermissions() {
-        body.addView(ui.heading("Permissions"));
-        permission("Modify system settings", "Lets the app change the refresh rate.",
-                Settings.System.canWrite(activity), "Allow",
+        boolean write = Settings.System.canWrite(activity);
+        boolean detection = isMonitoringEnabled(activity);
+        boolean games = DroidDeckProbe.hasPermission(activity);
+        if (write && detection && games) return;
+        body.addView(ui.heading("Allow"));
+        if (!write) permission("Modify system settings", "Allow",
                 () -> activity.startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
                         Uri.parse("package:" + activity.getPackageName()))));
-        permission("App detection", "Sees which app is open (accessibility).",
-                isMonitoringEnabled(activity), "Turn on",
+        if (!detection) permission("App detection", "Turn on",
                 () -> activity.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        boolean games = DroidDeckProbe.hasPermission(activity);
-        permission("Game detection", "Optional. Separate rates per DroidDeck Steam game.",
-                games, "Enable", this::grantGameDetection);
-        if (!games && grantResult != null) note(grantResult);
+        if (!games) permission("Game detection (optional)", "Enable", this::grantGameDetection);
     }
 
-    private void permission(String name, String detail, boolean granted, String actionLabel,
-                            Runnable action) {
-        View end;
-        if (granted) {
-            end = ui.text("Allowed", 13, Ui.SUCCESS, true);
-        } else {
-            Button button = ui.action(actionLabel);
-            button.setOnClickListener(v -> action.run());
-            end = button;
-        }
-        row(name, detail, end, null);
+    private void permission(String name, String actionLabel, Runnable action) {
+        Button button = ui.action(actionLabel);
+        button.setOnClickListener(v -> action.run());
+        row(name, null, button, null);
     }
 
     private void grantGameDetection() {
-        grantResult = "Setting up…";
-        refresh();
         new Thread(() -> {
             RateController.grantOwnDumpPermission();
             boolean granted = DroidDeckProbe.hasPermission(activity.getApplicationContext());
             activity.runOnUiThread(() -> {
-                if (!isShowing()) return;
-                grantResult = granted ? null
-                        : "Couldn't enable it: AYN's system bridge didn't grant the permission.";
-                refresh();
+                if (!granted) toast("AYN's bridge didn't grant it");
+                if (isShowing()) refresh();
             });
         }, "ThorPermissionGrant").start();
     }
-
-    // ------------------------------------------------------------ app
 
     private void drawApp() {
         body.addView(ui.heading("App"));
         TextView check = ui.textButton("Check for updates", Ui.ACCENT);
         check.setOnClickListener(v -> activity.checkForUpdates());
         row("Version " + activity.installedVersionName(), null, check, null);
-        row("Back up settings", "Saves your apps and rates to a file.", null, activity::startBackup);
-        row("Restore settings", "Replaces everything with a backup file.", null, activity::startRestore);
+        LinearLayout end = new LinearLayout(activity);
+        TextView backup = ui.textButton("Back up", Ui.ACCENT);
+        backup.setOnClickListener(v -> activity.startBackup());
+        TextView restore = ui.textButton("Restore", Ui.ACCENT);
+        restore.setOnClickListener(v -> activity.startRestore());
+        end.addView(backup);
+        end.addView(restore);
+        row("Settings file", null, end, null);
     }
 
     // ------------------------------------------------------------ building blocks
 
-    /** A settings row: name (and detail) on the left, an optional control on the right. */
+    private TextView onOff(boolean on, String description, Runnable toggle) {
+        TextView v = ui.onOff(on);
+        v.setContentDescription(description);
+        v.setOnClickListener(x -> {
+            toggle.run();
+            refresh();
+        });
+        return v;
+    }
+
+    private void toast(String text) {
+        android.widget.Toast.makeText(activity, text, android.widget.Toast.LENGTH_SHORT).show();
+    }
+
+    /** A settings row: name (and a short detail) on the left, an optional control on the right. */
     private void row(String name, String detail, View end, Runnable onClick) {
         LinearLayout row = new LinearLayout(activity);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setMinimumHeight(ui.dp(56));
-        row.setPadding(0, ui.dp(8), 0, ui.dp(8));
+        row.setMinimumHeight(ui.dp(48));
+        row.setPadding(0, ui.dp(4), 0, ui.dp(4));
         LinearLayout labels = new LinearLayout(activity);
         labels.setOrientation(LinearLayout.VERTICAL);
-        labels.addView(ui.text(name, 15, Ui.WHITE, true));
-        if (detail != null) {
-            TextView d = ui.text(detail, 13, Ui.MUTED, false);
-            d.setPadding(0, ui.dp(2), 0, 0);
-            labels.addView(d);
-        }
+        labels.addView(ui.singleLine(name, 15, Ui.WHITE, true));
+        if (detail != null) labels.addView(ui.singleLine(detail, 12, Ui.MUTED, false));
         row.addView(labels, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         if (end != null) {
             LinearLayout.LayoutParams ep = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            ep.leftMargin = ui.dp(12);
+            ep.leftMargin = ui.dp(8);
             row.addView(end, ep);
         }
         if (onClick != null) {
@@ -373,13 +270,6 @@ final class SettingsSheet {
             row.setOnClickListener(v -> onClick.run());
         }
         body.addView(row);
-        body.addView(ui.divider(0));
-    }
-
-    private void note(String text) {
-        TextView v = ui.text(text, 13, Ui.MUTED, false);
-        v.setPadding(0, ui.dp(8), 0, ui.dp(4));
-        body.addView(v);
     }
 
     static boolean isMonitoringEnabled(Context context) {

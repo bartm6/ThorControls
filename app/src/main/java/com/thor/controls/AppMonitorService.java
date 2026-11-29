@@ -90,6 +90,10 @@ public final class AppMonitorService extends AccessibilityService {
                 main.post(this::syncEnabledState);
                 return;
             }
+            if (ProfileStore.GESTURES.equals(key) || ProfileStore.GESTURE_BUTTON.equals(key)) {
+                main.post(() -> { if (screens != null) screens.settingsChanged(); });
+                return;
+            }
             if (ProfileStore.BOTTOM_SLEEP_ENABLED.equals(key)
                     || ProfileStore.BOTTOM_SLEEP_SECONDS.equals(key)) {
                 if (sleeper != null) sleeper.settingsChanged();
@@ -452,7 +456,7 @@ public final class AppMonitorService extends AccessibilityService {
 
     @Override public void onInterrupt() { }
 
-    /** Every button press passes here first (flagRequestFilterKeyEvents). Keep it fast. */
+    /** With gestures on, every button press passes here first (key filter). Keep it fast. */
     @Override
     protected boolean onKeyEvent(android.view.KeyEvent event) {
         return screens != null && screens.onKeyEvent(event);

@@ -13,8 +13,9 @@ and ThorControls switches the Thor's refresh rate whenever you open them.
 - **Bottom screen sleep.** The bottom screen turns black after the number of
   seconds you choose without a touch. Double-tap to wake it. Any app can keep
   it awake.
-- **Screen gestures.** Hold Start to swap the apps on the two screens, or
-  hold Start + D-pad down/up to move one app. Apps keep running.
+- **Screen gestures.** Hold Start (or Back) to swap the apps on the two
+  screens, or add D-pad down/up to move one app. Apps keep running and are
+  resized to fit the screen they land on.
 - **Charging loop fix.** When the charger keeps connecting and disconnecting
   (charging animation over and over, fans pulsing with the lid closed),
   ThorControls switches Charging separation off and on again for you.
@@ -103,33 +104,26 @@ number of seconds from 5 to 86,400.
 
 ### Screen gestures
 
-Turn them on in **Settings → Screens → Start button gestures**. After the
-first install with this feature, turn **App detection** off and on once so
-Android lets ThorControls see button presses.
+Turn them on in **Settings → Screens → Screen gestures**, and pick the hold
+button there: **Start** or **Back**.
 
 | You do | What happens |
 |---|---|
-| Hold **Start** (half a second) and let go | The front apps on the top and bottom screens swap. |
-| Hold **Start** + **D-pad down** (or **A**) | The top screen's app moves to the bottom. |
-| Hold **Start** + **D-pad up** (or **Y**) | The bottom screen's app moves to the top. |
-| Tap **Start** quickly | A normal Start press for the game. |
+| Hold the button (half a second) and let go | The front apps on the top and bottom screens swap. |
+| Hold it + **D-pad down** (or **A**) | The top screen's app moves to the bottom. |
+| Hold it + **D-pad up** (or **Y**) | The bottom screen's app moves to the top. |
+| Tap it quickly | A normal press for the game. |
 
-- Apps keep running while they move (same as Pathfinder and Wayfinder).
-- While Start is held (after 0.2 s), ThorControls takes the controller: a
-  tiny invisible window gets all controller input, so the game gets nothing
-  until you let go. That's also how the D-pad is read: the Thor reports it as
-  a joystick axis, which an accessibility service alone can't see on
-  Android 13. Some games may pause for a moment while they lose focus.
-- **Settings → Screens → Last gesture** shows what the last gesture did,
-  step by step; **Button test** shows how each button is reported.
-- Launchers never move. If a screen has no app, there's nothing to move
-  there; nothing pops up.
-- Moving an app to the bottom screen wakes it: a black (asleep) bottom
-  screen is woken, and a switched-off one (top-only mode) is switched on
-  first. Moving an app up never wakes the bottom screen.
-- A quick Start tap is held back for a moment and re-sent, so games still get
-  it. The re-sent press comes from a virtual controller, which almost every
-  game accepts.
+- Apps keep running while they move. With gestures on, Android's "Force
+  activities to be resizable" option is switched on too, so apps take the size
+  of the screen they move to instead of being cut off or getting side bars.
+  Restart the Thor once after turning gestures on. Some apps restart when moved.
+- While the button is held, the game gets no controller input until you let go.
+- Only the default launchers stay put; any other app (ES-DE too) moves. If a
+  screen has no app, there's nothing to move there; nothing pops up.
+- Moving an app to the bottom screen wakes it (or switches it on in top-only
+  mode). Moving an app up never wakes the bottom screen.
+- With gestures off, button presses don't pass through ThorControls at all.
 - Moves use `am display move-stack` through AYN's system bridge, so no
   Shizuku or wireless debugging is needed.
 
@@ -178,8 +172,8 @@ display, plus a 1×1 pixel watcher that notices touches there.
   it and only until the name is found (it's saved on the device); and GitHub
   only when you check for updates.
 - The accessibility service reads which app is open and notices touches on
-  the bottom screen. With screen gestures on, it reacts to Start, and takes all
-  controller input only while Start is held; every other button passes through
+  the bottom screen. With screen gestures on, it reacts to the hold button (Start
+  or Back), and takes all controller input only while it is held; every other button passes through
   untouched. It doesn't record keystrokes or read screen text.
 - With the charging loop fix on, ThorControls listens for charger
   connect/disconnect events and changes only AYN's `is_charging_separation`

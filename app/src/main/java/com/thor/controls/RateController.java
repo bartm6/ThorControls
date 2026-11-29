@@ -377,9 +377,9 @@ final class RateController {
         return ThorBridge.run("settings put system " + DUAL_SCREEN_MODE + " " + MODE_BOTH);
     }
 
-    /** Re-sends a quick Start press as a gamepad button. Background thread. */
-    static void sendStartPress() {
-        ThorBridge.output("input gamepad keyevent " + android.view.KeyEvent.KEYCODE_BUTTON_START);
+    /** Re-sends a quick button press (e.g. Start) as a gamepad button. Background thread. */
+    static void sendGamepadPress(int keyCode) {
+        ThorBridge.output("input gamepad keyevent " + keyCode);
     }
 
     /** AYN's "Charging separation" switch (0 = off, 1 = on). Background thread. */

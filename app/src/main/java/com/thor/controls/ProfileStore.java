@@ -25,7 +25,8 @@ import java.util.Set;
  *   awake.<package>          boolean  keep the bottom screen awake while this app is open
  *   charge.fix.enabled       boolean  break charger connect/disconnect loops automatically
  *   charge.fix.last          long     when the charging fix last ran (wall clock ms)
- *   gestures.enabled         boolean  Start button gestures move apps between the screens
+ *   gestures.enabled         boolean  button gestures move apps between the screens
+ *   gestures.button          int      key code of the hold button: Start (108) or Back (4)
  *
  * Profile ids: app:<pkg> (the app / menu), play:<pkg> (emulator gameplay
  * default) and game:<pkg>:<key> (one detected game).
@@ -48,6 +49,9 @@ final class ProfileStore {
     static final String AWAKE = "awake.";
     static final String CHARGE_FIX = "charge.fix.enabled";
     static final String GESTURES = "gestures.enabled";
+    static final String GESTURE_BUTTON = "gestures.button";
+    static final int HOLD_START = android.view.KeyEvent.KEYCODE_BUTTON_START;
+    static final int HOLD_BACK = android.view.KeyEvent.KEYCODE_BACK;
     private static final String CHARGE_FIX_LAST = "charge.fix.last";
 
     private static final int MAX_CATEGORY_LENGTH = 32;
@@ -125,6 +129,13 @@ final class ProfileStore {
     boolean screenGesturesEnabled() { return p.getBoolean(GESTURES, false); }
 
     void setScreenGesturesEnabled(boolean on) { p.edit().putBoolean(GESTURES, on).apply(); }
+
+    /** The button held for gestures: Start or Back. */
+    int gestureButton() { return p.getInt(GESTURE_BUTTON, HOLD_START) == HOLD_BACK ? HOLD_BACK : HOLD_START; }
+
+    void setGestureButton(int keyCode) {
+        p.edit().putInt(GESTURE_BUTTON, keyCode == HOLD_BACK ? HOLD_BACK : HOLD_START).apply();
+    }
 
     // ---------------------------------------------------------- charging
 

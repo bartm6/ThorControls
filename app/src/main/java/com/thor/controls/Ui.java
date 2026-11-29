@@ -253,6 +253,32 @@ final class Ui {
         return pill;
     }
 
+    interface Pick { void onPick(int index); }
+
+    /** A choice between a few options, in the same pill style as the rate switch. */
+    LinearLayout segments(String[] labels, int selected, String description, Pick onPick) {
+        LinearLayout pill = new LinearLayout(context);
+        pill.setPadding(dp(3), dp(3), dp(3), dp(3));
+        pill.setBackground(rounded(CARD, 18, DIVIDER));
+        for (int i = 0; i < labels.length; i++) {
+            int index = i;
+            boolean on = i == selected;
+            TextView seg = text(labels[i], 13, on ? BG : MUTED, true);
+            seg.setGravity(Gravity.CENTER);
+            seg.setMaxLines(1);
+            seg.setMinWidth(dp(56));
+            seg.setMinHeight(dp(32));
+            seg.setPadding(dp(10), 0, dp(10), 0);
+            seg.setBackground(pressable(on ? rounded(ACCENT, 15, 0) : null, 15));
+            seg.setFocusable(true);
+            seg.setContentDescription(description + " " + labels[i] + (on ? ", selected" : ""));
+            seg.setOnClickListener(v -> { if (!on) onPick.onPick(index); });
+            pill.addView(seg, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        return pill;
+    }
+
     /**
      * An on/off option in the same pill style as the rate switch. On: filled,
      * with a tick, so it reads as something switched on.
