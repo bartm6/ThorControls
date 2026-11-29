@@ -29,6 +29,7 @@ public final class AppMonitorService extends AccessibilityService {
     private BottomScreenSleeper sleeper;
     private SteamNameFinder steamNames;
     private ChargingLoopGuard charging;
+    private ScreenMover screens;
     private String activeId;
     private String activePkg;
     private String activeGameId;
@@ -111,6 +112,7 @@ public final class AppMonitorService extends AccessibilityService {
         steamNames = new SteamNameFinder(this, profiles);
         charging = new ChargingLoopGuard(this, profiles);
         charging.start();
+        screens = new ScreenMover(this, profiles, sleeper);
         if (!profiles.enabled()) {
             rates.relinquish();
         } else {
@@ -411,6 +413,12 @@ public final class AppMonitorService extends AccessibilityService {
 
     @Override public void onInterrupt() { }
 
+    /** Every button press passes here first (flagRequestFilterKeyEvents). Keep it fast. */
+    @Override
+    protected boolean onKeyEvent(android.view.KeyEvent event) {
+        return screens != null && screens.onKeyEvent(event);
+    }
+
     @Override
     public boolean onUnbind(android.content.Intent intent) {
         cleanup();
@@ -427,6 +435,10 @@ public final class AppMonitorService extends AccessibilityService {
         if (cleaned) return;
         cleaned = true;
         main.removeCallbacks(resumeRates);
+        if (screens != null) {
+            screens.stop();
+            screens = null;
+        }
         if (charging != null) {
             charging.stop();
             charging = null;

@@ -85,7 +85,7 @@ final class SettingsSheet {
         body.removeAllViews();
         drawBottomScreen();
         drawCharging();
-        drawScreensTest();
+        drawScreens();
         drawPermissions();
         drawApp();
     }
@@ -195,49 +195,22 @@ final class SettingsSheet {
         if (on && !isMonitoringEnabled(activity)) note("Needs App detection, below.");
     }
 
-    // ------------------------------------------------------------ screens (test)
+    // ------------------------------------------------------------ screens
 
-    /** Temporary: does AYN's bridge have the rights to move apps between screens? */
-    private void drawScreensTest() {
-        body.addView(ui.heading("Screens (test)"));
-        TextView down = ui.textButton("Move down", Ui.ACCENT);
-        down.setOnClickListener(v -> testMove(true));
-        row("Move this app to the bottom screen", "Tests moving apps through AYN's system bridge.",
-                down, null);
-        TextView up = ui.textButton("Move up", Ui.ACCENT);
-        up.setOnClickListener(v -> testMove(false));
-        row("Move this app to the top screen", null, up, null);
-    }
-
-    private void testMove(boolean toBottom) {
-        int task = activity.getTaskId();
-        int display = toBottom ? bottomDisplayId() : android.view.Display.DEFAULT_DISPLAY;
-        new Thread(() -> {
-            String list = RateController.taskList();
-            String moved = RateController.moveTaskToDisplay(task, display);
-            String report = "Task " + task + " to display " + display + "\n\n"
-                    + "App list via bridge: " + (list == null ? "no answer"
-                            : list.trim().isEmpty() ? "empty" : list.trim().split("\n").length + " lines")
-                    + "\nMove result: " + (moved == null ? "no answer"
-                            : moved.trim().isEmpty() ? "nothing printed (usually means it worked)" : moved.trim());
-            android.util.Log.i("ThorControls", "Screen move test: " + report.replace("\n", " | ")
-                    + (list == null ? "" : "\n" + list));
-            activity.runOnUiThread(() -> new AlertDialog.Builder(activity)
-                    .setTitle("Screen move test")
-                    .setMessage(report)
-                    .setPositiveButton("OK", null)
-                    .show());
-        }, "ThorControls-ScreenTest").start();
-    }
-
-    private int bottomDisplayId() {
-        android.hardware.display.DisplayManager dm =
-                activity.getSystemService(android.hardware.display.DisplayManager.class);
-        if (dm == null) return 4;
-        if (dm.getDisplay(4) != null) return 4;
-        for (android.view.Display d : dm.getDisplays())
-            if (d.getDisplayId() != android.view.Display.DEFAULT_DISPLAY) return d.getDisplayId();
-        return 4;
+    private void drawScreens() {
+        body.addView(ui.heading("Screens"));
+        boolean on = profiles.screenGesturesEnabled();
+        TextView toggle = ui.onOff(on);
+        toggle.setContentDescription("Start button gestures");
+        toggle.setOnClickListener(v -> {
+            profiles.setScreenGesturesEnabled(!on);
+            refresh();
+        });
+        row("Start button gestures", "Hold Start and let go to swap the screens. Hold Start and "
+                + "press down to move the top app down, or up to move the bottom app up. A quick "
+                + "Start tap still works in games.", toggle, null);
+        if (on && !isMonitoringEnabled(activity))
+            note("Needs App detection, below. After updating, turn App detection off and on once.");
     }
 
     // ------------------------------------------------------------ permissions

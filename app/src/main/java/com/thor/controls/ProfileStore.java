@@ -25,6 +25,7 @@ import java.util.Set;
  *   awake.<package>          boolean  keep the bottom screen awake while this app is open
  *   charge.fix.enabled       boolean  break charger connect/disconnect loops automatically
  *   charge.fix.last          long     when the charging fix last ran (wall clock ms)
+ *   gestures.enabled         boolean  Start button gestures move apps between the screens
  *
  * Profile ids: app:<pkg> (the app / menu), play:<pkg> (emulator gameplay
  * default) and game:<pkg>:<key> (one detected game).
@@ -46,6 +47,7 @@ final class ProfileStore {
     static final int DEFAULT_SLEEP_SECONDS = 60;
     static final String AWAKE = "awake.";
     static final String CHARGE_FIX = "charge.fix.enabled";
+    static final String GESTURES = "gestures.enabled";
     private static final String CHARGE_FIX_LAST = "charge.fix.last";
 
     private static final int MAX_CATEGORY_LENGTH = 32;
@@ -117,6 +119,12 @@ final class ProfileStore {
         if (awake) p.edit().putBoolean(AWAKE + pkg, true).apply();
         else p.edit().remove(AWAKE + pkg).apply();
     }
+
+    // ---------------------------------------------------------- gestures
+
+    boolean screenGesturesEnabled() { return p.getBoolean(GESTURES, false); }
+
+    void setScreenGesturesEnabled(boolean on) { p.edit().putBoolean(GESTURES, on).apply(); }
 
     // ---------------------------------------------------------- charging
 

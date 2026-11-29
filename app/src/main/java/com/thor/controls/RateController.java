@@ -333,17 +333,30 @@ final class RateController {
 
     // --------------------------------------------------------- bridge
 
-    /**
-     * Test only (Settings > Screens): moves a task to a display through AYN's
-     * bridge and returns what it printed, or null without a bridge. Background thread.
-     */
-    static String moveTaskToDisplay(int taskId, int displayId) {
-        if (taskId <= 0 || displayId < 0) return null;
-        return ThorBridge.output("am display move-stack " + taskId + " " + displayId);
+    // ---------------------------------------------- screen gestures (bridge)
+
+    /** Android's task list, front-most first per screen. Background thread. */
+    static String taskList() { return ThorBridge.output("am stack list"); }
+
+    /** Moves a root task (an app) to a display. Background thread. */
+    static boolean moveTask(int rootTaskId, int displayId) {
+        if (rootTaskId <= 0 || displayId < 0) return false;
+        String out = ThorBridge.output("am display move-stack " + rootTaskId + " " + displayId);
+        if (out == null) return false;
+        String text = out.toLowerCase(Locale.ROOT);
+        return !text.contains("exception") && !text.contains("error")
+                && !text.contains("permission denied") && !text.contains("unknown");
     }
 
-    /** Test only: Android's task list as the bridge sees it. Background thread. */
-    static String taskList() { return ThorBridge.output("am stack list"); }
+    /** Switches the bottom screen on (both screens mode). Background thread. */
+    static boolean turnBottomScreenOn() {
+        return ThorBridge.run("settings put system " + DUAL_SCREEN_MODE + " " + MODE_BOTH);
+    }
+
+    /** Re-sends a quick Start press as a gamepad button. Background thread. */
+    static void sendStartPress() {
+        ThorBridge.output("input gamepad keyevent " + android.view.KeyEvent.KEYCODE_BUTTON_START);
+    }
 
     /** AYN's "Charging separation" switch (0 = off, 1 = on). Background thread. */
     static boolean setChargingSeparation(boolean on) {
