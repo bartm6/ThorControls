@@ -62,11 +62,8 @@ public final class AppMonitorService extends AccessibilityService {
         // Resume a profile only after the dual-screen mode has settled.
         displayModeObserver = new ContentObserver(main) {
             @Override public void onChange(boolean selfChange) {
-                if (sleeper != null) sleeper.refresh();
-                // Our own temporary wake for a rate write: re-checking the rate would only
-                // risk a second wake.
-                if (rates != null && rates.modeChangeIsOurs()) return;
                 scheduleRateRefresh();
+                if (sleeper != null) sleeper.refresh();
             }
         };
         getContentResolver().registerContentObserver(
@@ -220,6 +217,8 @@ public final class AppMonitorService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null || profiles == null) return;
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED && screens != null)
+            screens.onWindowsChanged();              // learning the AYN button (rarely does anything)
         // ThorControls' own controller-grab window is not an app switch.
         if (ScreenMover.isGrabbing() && event.getPackageName() != null
                 && getPackageName().contentEquals(event.getPackageName())) return;

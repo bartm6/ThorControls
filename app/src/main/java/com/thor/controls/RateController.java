@@ -29,8 +29,9 @@ import java.util.concurrent.TimeUnit;
  * lower screen is switched on for the write and switched off again afterwards
  * (the proven v1.0.4 behaviour). To keep that to one wake per real change: the
  * target must hold 1.5 s first (passing screens don't count), the lower screen
- * stays on 3 s so a quick follow-up change reuses it, and our own on/off
- * switching doesn't trigger a re-check. Nothing else: no key presses, no overlays.
+ * stays on 3 s so a quick follow-up change reuses it. Every screen change still
+ * restarts the 2 s settle time before a write (writing sooner can leave the
+ * lower screen black). Nothing else: no key presses, no overlays.
  *
  * Everything runs on one background thread; public methods only post to it.
  */
@@ -56,8 +57,7 @@ final class RateController {
     /** In top-only mode a target must hold this long before the lower screen is woken,
      *  so passing screens (launcher, splash) never cause a wake. */
     private static final long WAKE_STABLE_MS = 1500L;
-    /** Mode changes we make ourselves are reported back this soon. */
-    private static final long OWN_MODE_CHANGE_MS = 1500L;
+
 
     // Same keys as v1.0.4 so an update keeps its state.
     private static final String OWNED = "controller.owned";
@@ -79,7 +79,6 @@ final class RateController {
     private volatile int failedTarget = -1;
     private volatile long settleUntil;
     private volatile long targetSince;
-    private volatile long ownModeChangeUntil;
     // Worker thread only.
     private boolean wokeBottom;
     private long wokeAt;
@@ -109,9 +108,6 @@ final class RateController {
     }
 
     void relinquish() { onTargetChanged(0); }
-
-    /** True right after we switched the lower screen on or off ourselves: not a user change. */
-    boolean modeChangeIsOurs() { return SystemClock.uptimeMillis() < ownModeChangeUntil; }
 
     /** Called by the service on screen on/off and display-mode changes. */
     void postponeDisplayChanges() {
@@ -234,7 +230,6 @@ final class RateController {
     }
 
     private boolean wakeBottom() {
-        ownModeChangeUntil = SystemClock.uptimeMillis() + OWN_MODE_CHANGE_MS;
         if (!ThorBridge.run("settings put system " + DUAL_SCREEN_MODE + " " + MODE_BOTH)) {
             Log.w(TAG, "Could not turn the lower screen on");
             return false;
@@ -254,7 +249,6 @@ final class RateController {
         prefs.edit().remove(WOKE_AT).commit();
         // Only undo our own change; if the user changed the mode meanwhile, keep it.
         if (displayMode() == MODE_BOTH && topScreenOn()) {
-            ownModeChangeUntil = SystemClock.uptimeMillis() + OWN_MODE_CHANGE_MS;
             ThorBridge.run("settings put system " + DUAL_SCREEN_MODE + " " + MODE_TOP_ONLY);
             postponeDisplayChanges();
             Log.i(TAG, "Lower screen off again");
@@ -400,6 +394,11 @@ final class RateController {
     /** Switches the bottom screen on (both screens mode). Background thread. */
     static boolean turnBottomScreenOn() {
         return ThorBridge.run("settings put system " + DUAL_SCREEN_MODE + " " + MODE_BOTH);
+    }
+
+    /** Presses a key as the system would (e.g. the AYN button). Background thread. */
+    static void pressKey(int keyCode) {
+        if (keyCode > 0) ThorBridge.run("input keyevent " + keyCode);
     }
 
     /** AYN's "Charging separation" switch (0 = off, 1 = on). Background thread. */

@@ -29,6 +29,7 @@ import java.util.Set;
  *   gestures.button          int      key code of the hold button: Start (108) or Back (4)
  *   gestures.hold.ms         int      how long the button is held before it's a gesture
  *   updates.prerelease       boolean  offer prerelease (test) builds as updates too
+ *   ayn.key                  int      key code of the AYN button (learned; closes AYN's panel)
  *
  * Profile ids: app:<pkg> (the app / menu), play:<pkg> (emulator gameplay
  * default) and game:<pkg>:<key> (one detected game).
@@ -56,6 +57,7 @@ final class ProfileStore {
     static final int[] HOLD_TIMES_MS = { 800, 1200, 1600 };
     static final int DEFAULT_HOLD_MS = 1200;
     private static final String PRERELEASES = "updates.prerelease";
+    private static final String AYN_KEY = "ayn.key";
     static final int HOLD_START = android.view.KeyEvent.KEYCODE_BUTTON_START;
     static final int HOLD_BACK = android.view.KeyEvent.KEYCODE_BACK;
     private static final String CHARGE_FIX_LAST = "charge.fix.last";
@@ -135,6 +137,11 @@ final class ProfileStore {
     boolean screenGesturesEnabled() { return p.getBoolean(GESTURES, false); }
 
     void setScreenGesturesEnabled(boolean on) { p.edit().putBoolean(GESTURES, on).apply(); }
+
+    /** The AYN button's key code, once seen toggling AYN's panel; 0 = not known yet. */
+    int aynKey() { return p.getInt(AYN_KEY, 0); }
+
+    void setAynKey(int keyCode) { p.edit().putInt(AYN_KEY, keyCode).apply(); }
 
     // ---------------------------------------------------------- updates
 

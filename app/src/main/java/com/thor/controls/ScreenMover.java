@@ -2,6 +2,7 @@ package com.thor.controls;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -65,6 +66,10 @@ final class ScreenMover {
     private static final long SETTLE_MS = 400L;
     /** Sizes are checked once no move has happened for this long. */
     private static final long CHECK_AFTER_MS = 1_000L;
+    /** After a move down, when to check that the bottom screen shows the app. */
+    private static final long OVERLAY_CHECK_MS = 700L;
+    /** AYN's panel reacting within this long after an unfamiliar key: that's the AYN button. */
+    private static final long LEARN_WINDOW_MS = 1_000L;
     /** A wrongly sized app sits this long on the other screen before it moves back. */
     private static final long RESIZE_BOUNCE_MS = 400L;
 
@@ -74,6 +79,7 @@ final class ScreenMover {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable grab = this::grabController;
     private final Runnable checkSizes = this::checkSizes;
+    private final Runnable showMovedApp = this::showMovedApp;
     private final ExecutorService worker = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ThorControls-Screens");
         t.setDaemon(true);
@@ -95,6 +101,10 @@ final class ScreenMover {
     private float hatY;
     private boolean moving;                       // a move is running on the worker
     private long settledAt;                       // no gestures before then (app resizing)
+    private String movedDown;                     // app just moved to the bottom screen
+    private int unknownKey;                       // learning the AYN button
+    private long unknownKeyAt;
+    private boolean aynPanelShown;
     /** Where and how big each moved app was before its last move (main thread). */
     private final Map<String, Front> placedBefore = new HashMap<>();
 
@@ -136,6 +146,7 @@ final class ScreenMover {
 
     void stop() {
         main.removeCallbacks(checkSizes);
+        main.removeCallbacks(showMovedApp);
         releaseController();
         worker.shutdownNow();
     }
@@ -150,6 +161,10 @@ final class ScreenMover {
         if (action == KeyEvent.ACTION_UP && swallowUp.remove(code)) return true;
         // Injected keys (e.g. the on-screen Back button) aren't the controller.
         if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) return false;
+        if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0 && !isFamiliar(code)) {
+            noteUnknownKey(code);
+            return false;
+        }
 
         if (code == holdButton) {
             if (action == KeyEvent.ACTION_DOWN) {
@@ -276,7 +291,7 @@ final class ScreenMover {
         if (moving || SystemClock.uptimeMillis() < settledAt) return;
         Display bottom = bottomDisplay();
         if (bottom != null && bottom.getState() == Display.STATE_ON) {
-            runOnScreens(move);
+            runOnScreens(move, toBottom);
             return;
         }
         if (!toBottom) return;                            // nothing on a screen that's off
@@ -294,22 +309,23 @@ final class ScreenMover {
             boolean ready = on;
             main.post(() -> {
                 moving = false;
-                if (ready) runOnScreens(move);
+                if (ready) runOnScreens(move, true);
             });
         });
     }
 
     /** Both screens are on: find the front apps and move them. Main thread. */
-    private void runOnScreens(Move move) {
+    private void runOnScreens(Move move, boolean topGoesDown) {
         Display bottom = bottomDisplay();
         if (bottom == null || bottom.getState() != Display.STATE_ON) return;
         int bottomId = bottom.getDisplayId();
-        Set<String> ignored = ignoredPackages();
-        Front topApp = frontApp(Display.DEFAULT_DISPLAY, ignored);
-        Front bottomApp = frontApp(bottomId, ignored);
+        Set<String> launchers = defaultLaunchers();
+        Front topApp = frontApp(Display.DEFAULT_DISPLAY, launchers);
+        Front bottomApp = frontApp(bottomId, launchers);
         if (topApp == null && bottomApp == null) return;
         if (topApp != null) placedBefore.put(topApp.pkg, topApp);
         if (bottomApp != null) placedBefore.put(bottomApp.pkg, bottomApp);
+        movedDown = topGoesDown && topApp != null ? topApp.pkg : null;
         moving = true;
         worker.execute(() -> {
             // Android moves apps by task number: find them in its task list (AYN's bridge).
@@ -327,6 +343,10 @@ final class ScreenMover {
     private void moveDone() {
         moving = false;
         settledAt = SystemClock.uptimeMillis() + SETTLE_MS;
+        if (movedDown != null) {
+            main.removeCallbacks(showMovedApp);
+            main.postDelayed(showMovedApp, OVERLAY_CHECK_MS);
+        }
         main.removeCallbacks(checkSizes);
         main.postDelayed(checkSizes, CHECK_AFTER_MS);
     }
@@ -342,10 +362,10 @@ final class ScreenMover {
         placedBefore.clear();
         if (bottom == null || bottom.getState() != Display.STATE_ON) return;
         int bottomId = bottom.getDisplayId();
-        Set<String> ignored = ignoredPackages();
+        Set<String> launchers = defaultLaunchers();
         List<Front> wrong = new ArrayList<>();
         for (int displayId : new int[] { Display.DEFAULT_DISPLAY, bottomId }) {
-            Front now = frontApp(displayId, ignored);
+            Front now = frontApp(displayId, launchers);
             Front was = now == null ? null : before.get(now.pkg);
             if (was == null || was.displayId == displayId) continue;   // didn't move
             Point screen = new Point();
@@ -377,6 +397,109 @@ final class ScreenMover {
                 settledAt = SystemClock.uptimeMillis() + SETTLE_MS;
             });
         });
+    }
+
+    /**
+     * The app just moved to the bottom screen should be what it shows. If AYN's own panel
+     * (Game Assistant: rates, temperatures) is in front of it: an AYN screen in a task of its
+     * own is put behind the app; AYN's floating panel is closed the way the AYN button does
+     * it (that button's key, once ThorControls has seen it toggle the panel).
+     */
+    private void showMovedApp() {
+        String pkg = movedDown;
+        movedDown = null;
+        Display bottom = bottomDisplay();
+        if (pkg == null || moving || bottom == null || bottom.getState() != Display.STATE_ON) return;
+        int bottomId = bottom.getDisplayId();
+        AccessibilityWindowInfo ayn = aynWindowAbove(bottomId, pkg);
+        if (ayn == null) return;
+        if (ayn.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
+            worker.execute(() -> {
+                String list = RateController.taskList();
+                RootTask task = list == null ? null : RootTask.find(RootTask.parse(list), bottomId, pkg);
+                ActivityManager am = service.getSystemService(ActivityManager.class);
+                if (task == null || am == null) return;
+                try {
+                    am.moveTaskToFront(task.frontTaskId(), 0);
+                } catch (RuntimeException e) {
+                    Log.w(TAG, "Couldn't bring " + pkg + " to the front", e);
+                }
+            });
+        } else {
+            int key = profiles.aynKey();
+            if (key > 0) worker.execute(() -> RateController.pressKey(key));
+        }
+    }
+
+    /** An AYN window in front of the app on that display (windows come front first), or null. */
+    private AccessibilityWindowInfo aynWindowAbove(int displayId, String pkg) {
+        try {
+            List<AccessibilityWindowInfo> windows = service.getWindowsOnAllDisplays().get(displayId);
+            if (windows == null) return null;
+            for (AccessibilityWindowInfo window : windows) {
+                String owner = packageOf(window);
+                if (owner == null) continue;
+                if (owner.equals(pkg)) return null;           // the app is in front
+                if (isAyn(owner)) return window;
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Could not read the screens", e);
+        }
+        return null;
+    }
+
+    private static String packageOf(AccessibilityWindowInfo window) {
+        AccessibilityNodeInfo root = window.getRoot();
+        return root == null || root.getPackageName() == null ? null : root.getPackageName().toString();
+    }
+
+    private static boolean isAyn(String pkg) {
+        return pkg.startsWith("com.odin.") || pkg.startsWith("com.ayn.");
+    }
+
+    // ------------------------------------------------------------ learning the AYN button
+
+    /**
+     * The AYN button's key code isn't known up front. When an unfamiliar key is pressed and
+     * AYN's panel appears or disappears right after, that key is the AYN button: remembered.
+     * Costs nothing until such a key is pressed.
+     */
+    private void noteUnknownKey(int code) {
+        if (profiles.aynKey() > 0) return;
+        unknownKey = code;
+        unknownKeyAt = SystemClock.uptimeMillis();
+        aynPanelShown = aynPanelShown();
+    }
+
+    /** From the service on every TYPE_WINDOWS_CHANGED. Main thread; returns at once normally. */
+    void onWindowsChanged() {
+        if (unknownKey <= 0 || SystemClock.uptimeMillis() - unknownKeyAt > LEARN_WINDOW_MS) return;
+        if (aynPanelShown() != aynPanelShown) {
+            profiles.setAynKey(unknownKey);
+            unknownKey = 0;
+        }
+    }
+
+    private boolean aynPanelShown() {
+        try {
+            SparseArray<List<AccessibilityWindowInfo>> all = service.getWindowsOnAllDisplays();
+            for (int i = 0; i < all.size(); i++)
+                for (AccessibilityWindowInfo window : all.valueAt(i)) {
+                    String owner = packageOf(window);
+                    if (owner != null && isAyn(owner)
+                            && window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) return true;
+                }
+        } catch (RuntimeException ignored) {
+            // No windows: treat as not shown.
+        }
+        return false;
+    }
+
+    private static boolean isFamiliar(int code) {
+        return KeyEvent.isGamepadButton(code) || code == KeyEvent.KEYCODE_BACK
+                || (code >= KeyEvent.KEYCODE_DPAD_UP && code <= KeyEvent.KEYCODE_DPAD_CENTER)
+                || code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
+                || code == KeyEvent.KEYCODE_POWER;
     }
 
     private void swap(RootTask top, RootTask bottom, int bottomId) {
@@ -428,7 +551,7 @@ final class ScreenMover {
     }
 
     /** The front app on a display, or null if that is a launcher or system UI. Main thread. */
-    private Front frontApp(int displayId, Set<String> ignored) {
+    private Front frontApp(int displayId, Set<String> launchers) {
         try {
             SparseArray<List<AccessibilityWindowInfo>> all = service.getWindowsOnAllDisplays();
             List<AccessibilityWindowInfo> windows = all.get(displayId);
@@ -438,7 +561,8 @@ final class ScreenMover {
                 AccessibilityNodeInfo root = window.getRoot();
                 if (root == null || root.getPackageName() == null) continue;
                 String pkg = root.getPackageName().toString();
-                if (ignored.contains(pkg)) return null;
+                if (launchers.contains(pkg)) return null;         // only the launcher: nothing to move
+                if (passesOver(pkg)) continue;                   // AYN's panel etc.: the app is below
                 Rect bounds = new Rect();
                 window.getBoundsInScreen(bounds);
                 return new Front(pkg, displayId, bounds);
@@ -449,13 +573,9 @@ final class ScreenMover {
         return null;
     }
 
-    /** The default launchers (top and bottom screen) and system UI never move. */
-    private Set<String> ignoredPackages() {
+    /** The default launchers (top and bottom screen): never moved, and nothing is behind them. */
+    private Set<String> defaultLaunchers() {
         Set<String> result = new HashSet<>();
-        result.add("com.android.systemui");
-        result.add("com.odin.dualscreen.assistant");
-        result.add("com.odin.gameassistant");
-        result.add("com.google.android.inputmethod.latin");
         // Only the default launchers: other apps that can be a launcher (ES-DE…) still move.
         PackageManager pm = service.getPackageManager();
         for (String category : new String[] { Intent.CATEGORY_HOME, Intent.CATEGORY_SECONDARY_HOME }) {
@@ -465,6 +585,12 @@ final class ScreenMover {
                 result.add(info.activityInfo.packageName);   // "android" = no default picked yet
         }
         return result;
+    }
+
+    /** System UI, the keyboard and AYN's panels sit over apps: never moved, looked past. */
+    private static boolean passesOver(String pkg) {
+        return isAyn(pkg) || pkg.equals("com.android.systemui")
+                || pkg.equals("com.google.android.inputmethod.latin");
     }
 
     private Display bottomDisplay() {
@@ -482,18 +608,22 @@ final class ScreenMover {
         private static final Pattern HEADER =
                 Pattern.compile("^\\s*(?:RootTask|Stack) id=(\\d+)\\b.*?\\bdisplayId=(\\d+)");
         private static final Pattern TYPE = Pattern.compile("mActivityType=(\\w+)");
+        private static final Pattern TASK = Pattern.compile("taskId=(\\d+): ");
         private static final Pattern APP =
                 Pattern.compile("(?:taskId=\\d+: |topActivity=ComponentInfo\\{)([A-Za-z0-9_.]+)/");
 
         final int id;
         final int displayId;
         String type = "standard";   // home, recents, assistant… never move
+        int leafTaskId = -1;        // the task inside it (usually the same number)
         final List<String> packages = new ArrayList<>();
 
         RootTask(int id, int displayId) {
             this.id = id;
             this.displayId = displayId;
         }
+
+        int frontTaskId() { return leafTaskId > 0 ? leafTaskId : id; }
 
         /** Only normal apps move; launchers and system screens stay where they are. */
         boolean movable() {
@@ -514,6 +644,10 @@ final class ScreenMover {
                 if (current.packages.isEmpty()) {
                     Matcher type = TYPE.matcher(line);
                     if (type.find()) current.type = type.group(1);
+                }
+                if (current.leafTaskId < 0) {
+                    Matcher task = TASK.matcher(line);
+                    if (task.find()) current.leafTaskId = Integer.parseInt(task.group(1));
                 }
                 Matcher app = APP.matcher(line);
                 while (app.find()) current.packages.add(app.group(1));

@@ -126,6 +126,10 @@ button (**Start** or **Back**) and how long to hold it (0.8, 1.2 or 1.6 s;
   goes down, rather than when it's let go, still sees that press.)
 - Only the default launchers stay put; any other app (ES-DE too) moves. If a
   screen has no app, there's nothing to move there; nothing pops up.
+- AYN's panel (Game Assistant: rates, temperatures) never blocks a move; the
+  app behind it moves. An app moved to the bottom screen is shown in front of
+  that panel. To close AYN's floating panel, ThorControls uses the AYN button's
+  own key, which it learns the first time you toggle the panel with that button.
 - Moving an app to the bottom screen wakes it (or switches it on in top-only
   mode). Moving an app up never wakes the bottom screen.
 - With gestures off, button presses don't pass through ThorControls at all.
