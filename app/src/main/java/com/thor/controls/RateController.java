@@ -354,31 +354,38 @@ final class RateController {
     // ---------------------------------------------- screen gestures (bridge)
 
     /**
-     * The AYN bridge only hands back the first line a command prints, so the task list is
-     * joined into one line first. Which way works depends on whether the bridge runs a shell;
-     * the one that worked is remembered.
+     * The AYN bridge only hands back the first line a command prints, so output is joined into
+     * one line (tabs) first. Which way works depends on whether the bridge runs a shell; it is
+     * found once, with the task list, and remembered. Commands here never contain quotes.
      */
-    private static final String[] TASK_LIST_COMMANDS = {
-            "am stack list | tr '\\n' '\\t'",                  // bridge runs a shell
-            "sh -c am${IFS}stack${IFS}list|tr${IFS}\\\\n${IFS}\\\\t", // bridge runs the command directly
-            "am stack list",
-    };
-    private static volatile int taskListCommand = -1;
+    private static volatile int shellForm = -1;   // 0 shell, 1 no shell, 2 first line only
 
     /** Android's task list, front-most first per screen, lines joined by tabs. Background thread. */
-    static String taskList() {
-        if (taskListCommand >= 0) return ThorBridge.output(TASK_LIST_COMMANDS[taskListCommand]);
-        String first = null;
-        for (int i = 0; i < TASK_LIST_COMMANDS.length; i++) {
-            String out = ThorBridge.output(TASK_LIST_COMMANDS[i]);
-            if (out == null) return null;
-            if (first == null) first = out;
-            if (out.contains("taskId=")) {
-                taskListCommand = i;
-                return out;
+    static String taskList() { return oneLine("am stack list"); }
+
+    /** Runs a pipeline ("dumpsys window", "grep X") and returns all its output. Background thread. */
+    static String oneLine(String... stages) {
+        if (shellForm < 0) findShellForm();
+        return ThorBridge.output(shellCommand(shellForm, stages));
+    }
+
+    private static synchronized void findShellForm() {
+        if (shellForm >= 0) return;
+        for (int form = 0; form <= 2; form++) {
+            String out = ThorBridge.output(shellCommand(form, "am stack list"));
+            if (out == null) return;                     // no bridge: try again next time
+            if (form == 2 || out.contains("taskId=")) {
+                shellForm = form;
+                return;
             }
         }
-        return first;
+    }
+
+    private static String shellCommand(int form, String... stages) {
+        String pipeline = String.join(" | ", stages);
+        if (form == 0) return pipeline + " | tr '\\n' '\\t'";
+        if (form == 1) return "sh -c " + (String.join("|", stages) + "|tr \\\\n \\\\t").replace(" ", "${IFS}");
+        return pipeline;
     }
 
     /** Moves a root task (an app) to a display. Background thread. */
@@ -396,9 +403,9 @@ final class RateController {
         return ThorBridge.run("settings put system " + DUAL_SCREEN_MODE + " " + MODE_BOTH);
     }
 
-    /** Presses a key as the system would (e.g. the AYN button). Background thread. */
-    static void pressKey(int keyCode) {
-        if (keyCode > 0) ThorBridge.run("input keyevent " + keyCode);
+    /** Presses Back on one screen (to whatever window has focus there). Background thread. */
+    static void pressBack(int displayId) {
+        ThorBridge.run("input -d " + displayId + " keyevent " + android.view.KeyEvent.KEYCODE_BACK);
     }
 
     /** AYN's "Charging separation" switch (0 = off, 1 = on). Background thread. */

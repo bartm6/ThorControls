@@ -68,8 +68,8 @@ final class ScreenMover {
     private static final long CHECK_AFTER_MS = 1_000L;
     /** After a move down, when to check that the bottom screen shows the app. */
     private static final long OVERLAY_CHECK_MS = 700L;
-    /** AYN's panel reacting within this long after an unfamiliar key: that's the AYN button. */
-    private static final long LEARN_WINDOW_MS = 1_000L;
+    /** AYN's bottom-screen panel (rates, temperatures). */
+    private static final String AYN_PANEL = "com.odin.dualscreen.assistant";
     /** A wrongly sized app sits this long on the other screen before it moves back. */
     private static final long RESIZE_BOUNCE_MS = 400L;
 
@@ -102,9 +102,6 @@ final class ScreenMover {
     private boolean moving;                       // a move is running on the worker
     private long settledAt;                       // no gestures before then (app resizing)
     private String movedDown;                     // app just moved to the bottom screen
-    private int unknownKey;                       // learning the AYN button
-    private long unknownKeyAt;
-    private boolean aynPanelShown;
     /** Where and how big each moved app was before its last move (main thread). */
     private final Map<String, Front> placedBefore = new HashMap<>();
 
@@ -161,10 +158,6 @@ final class ScreenMover {
         if (action == KeyEvent.ACTION_UP && swallowUp.remove(code)) return true;
         // Injected keys (e.g. the on-screen Back button) aren't the controller.
         if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) return false;
-        if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0 && !isFamiliar(code)) {
-            noteUnknownKey(code);
-            return false;
-        }
 
         if (code == holdButton) {
             if (action == KeyEvent.ACTION_DOWN) {
@@ -400,10 +393,12 @@ final class ScreenMover {
     }
 
     /**
-     * The app just moved to the bottom screen should be what it shows. If AYN's own panel
-     * (Game Assistant: rates, temperatures) is in front of it: an AYN screen in a task of its
-     * own is put behind the app; AYN's floating panel is closed the way the AYN button does
-     * it (that button's key, once ThorControls has seen it toggle the panel).
+     * The app just moved to the bottom screen should be what it shows. AYN's bottom-screen
+     * panel (rates, temperatures; the AYN button toggles it) is a system window of
+     * com.odin.dualscreen.assistant that takes the bottom screen's focus while open, so it is
+     * closed with Back on that screen. Back is only sent while that panel is both visible and
+     * focused, so it can never reach the app. An AYN screen in a task of its own is put
+     * behind the app instead.
      */
     private void showMovedApp() {
         String pkg = movedDown;
@@ -412,23 +407,32 @@ final class ScreenMover {
         if (pkg == null || moving || bottom == null || bottom.getState() != Display.STATE_ON) return;
         int bottomId = bottom.getDisplayId();
         AccessibilityWindowInfo ayn = aynWindowAbove(bottomId, pkg);
-        if (ayn == null) return;
-        if (ayn.getType() == AccessibilityWindowInfo.TYPE_APPLICATION) {
-            worker.execute(() -> {
-                String list = RateController.taskList();
-                RootTask task = list == null ? null : RootTask.find(RootTask.parse(list), bottomId, pkg);
-                ActivityManager am = service.getSystemService(ActivityManager.class);
-                if (task == null || am == null) return;
-                try {
-                    am.moveTaskToFront(task.frontTaskId(), 0);
-                } catch (RuntimeException e) {
-                    Log.w(TAG, "Couldn't bring " + pkg + " to the front", e);
-                }
-            });
-        } else {
-            int key = profiles.aynKey();
-            if (key > 0) worker.execute(() -> RateController.pressKey(key));
+        boolean aynScreen = ayn != null && ayn.getType() == AccessibilityWindowInfo.TYPE_APPLICATION;
+        worker.execute(() -> {
+            if (aynScreen) bringToFront(pkg, bottomId);
+            if (bottomPanelOpen()) RateController.pressBack(bottomId);
+        });
+    }
+
+    /** Worker thread. */
+    private void bringToFront(String pkg, int displayId) {
+        String list = RateController.taskList();
+        RootTask task = list == null ? null : RootTask.find(RootTask.parse(list), displayId, pkg);
+        ActivityManager am = service.getSystemService(ActivityManager.class);
+        if (task == null || am == null) return;
+        try {
+            am.moveTaskToFront(task.frontTaskId(), 0);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "Couldn't bring " + pkg + " to the front", e);
         }
+    }
+
+    /** AYN's bottom panel is on screen and has the focus. Worker thread (two bridge calls). */
+    private static boolean bottomPanelOpen() {
+        String focus = RateController.oneLine("dumpsys window", "grep mCurrentFocus");
+        if (focus == null || !focus.contains(AYN_PANEL)) return false;
+        String visible = RateController.oneLine("dumpsys window visible", "grep Window");
+        return visible != null && visible.contains(AYN_PANEL);
     }
 
     /** An AYN window in front of the app on that display (windows come front first), or null. */
@@ -455,51 +459,6 @@ final class ScreenMover {
 
     private static boolean isAyn(String pkg) {
         return pkg.startsWith("com.odin.") || pkg.startsWith("com.ayn.");
-    }
-
-    // ------------------------------------------------------------ learning the AYN button
-
-    /**
-     * The AYN button's key code isn't known up front. When an unfamiliar key is pressed and
-     * AYN's panel appears or disappears right after, that key is the AYN button: remembered.
-     * Costs nothing until such a key is pressed.
-     */
-    private void noteUnknownKey(int code) {
-        if (profiles.aynKey() > 0) return;
-        unknownKey = code;
-        unknownKeyAt = SystemClock.uptimeMillis();
-        aynPanelShown = aynPanelShown();
-    }
-
-    /** From the service on every TYPE_WINDOWS_CHANGED. Main thread; returns at once normally. */
-    void onWindowsChanged() {
-        if (unknownKey <= 0 || SystemClock.uptimeMillis() - unknownKeyAt > LEARN_WINDOW_MS) return;
-        if (aynPanelShown() != aynPanelShown) {
-            profiles.setAynKey(unknownKey);
-            unknownKey = 0;
-        }
-    }
-
-    private boolean aynPanelShown() {
-        try {
-            SparseArray<List<AccessibilityWindowInfo>> all = service.getWindowsOnAllDisplays();
-            for (int i = 0; i < all.size(); i++)
-                for (AccessibilityWindowInfo window : all.valueAt(i)) {
-                    String owner = packageOf(window);
-                    if (owner != null && isAyn(owner)
-                            && window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) return true;
-                }
-        } catch (RuntimeException ignored) {
-            // No windows: treat as not shown.
-        }
-        return false;
-    }
-
-    private static boolean isFamiliar(int code) {
-        return KeyEvent.isGamepadButton(code) || code == KeyEvent.KEYCODE_BACK
-                || (code >= KeyEvent.KEYCODE_DPAD_UP && code <= KeyEvent.KEYCODE_DPAD_CENTER)
-                || code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
-                || code == KeyEvent.KEYCODE_POWER;
     }
 
     private void swap(RootTask top, RootTask bottom, int bottomId) {

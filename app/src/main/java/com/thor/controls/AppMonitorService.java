@@ -217,8 +217,6 @@ public final class AppMonitorService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null || profiles == null) return;
-        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOWS_CHANGED && screens != null)
-            screens.onWindowsChanged();              // learning the AYN button (rarely does anything)
         // ThorControls' own controller-grab window is not an app switch.
         if (ScreenMover.isGrabbing() && event.getPackageName() != null
                 && getPackageName().contentEquals(event.getPackageName())) return;

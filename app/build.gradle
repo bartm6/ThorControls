@@ -22,8 +22,8 @@ android {
         applicationId 'com.thor.controls'
         minSdk 30
         targetSdk 33
-        versionCode 65
-        versionName '1.1.33'
+        versionCode 66
+        versionName '1.1.34'
     }
 
     signingConfigs {
