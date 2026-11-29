@@ -31,6 +31,7 @@ import java.util.regex.Pattern;
  *   hold Start (0.5 s) and let go   swap the top and bottom screens' front apps
  *   hold Start + D-pad down         move the top screen's app to the bottom
  *   hold Start + D-pad up           move the bottom screen's app to the top
+ *                                   (D-pad counts as soon as Start is down)
  *   quick Start tap                 passed on to the game as a normal press
  *
  * Nothing pops up: if a screen has no app (only its launcher), there is
@@ -63,6 +64,14 @@ final class ScreenMover {
     /** Our own re-sent Start press passes through untouched until then. */
     private long replayUntil;
 
+    /** Settings > Button test: sees every button the service gets; gestures pause meanwhile. */
+    interface Spy { void seen(KeyEvent event); }
+
+    private static volatile Spy spy;
+
+    static void watch(Spy s) { spy = s; }
+    static void stopWatching() { spy = null; }
+
     ScreenMover(AccessibilityService service, ProfileStore profiles, BottomScreenSleeper sleeper) {
         this.service = service;
         this.profiles = profiles;
@@ -78,6 +87,13 @@ final class ScreenMover {
         int code = event.getKeyCode();
         int action = event.getAction();
 
+        Spy s = spy;
+        if (s != null) {
+            KeyEvent copy = new KeyEvent(event);
+            service.getMainExecutor().execute(() -> s.seen(copy));
+            startHeld = false;
+            return false;                               // pass everything through while testing
+        }
         if (action == KeyEvent.ACTION_UP && swallowUp.remove(code)) return true;
         if (!profiles.screenGesturesEnabled()) {
             startHeld = false;
@@ -107,7 +123,7 @@ final class ScreenMover {
         }
 
         boolean dpad = code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_UP;
-        if (dpad && startHeld && SystemClock.uptimeMillis() - startDownAt >= HOLD_MS) {
+        if (dpad && startHeld) {                          // any D-pad press while Start is held
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 used = true;
                 swallowUp.add(code);

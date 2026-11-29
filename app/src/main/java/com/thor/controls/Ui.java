@@ -4,7 +4,6 @@ import android.content.Context;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
-import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -36,7 +35,6 @@ final class Ui {
     static final int HZ120 = Color.rgb(0xFF, 0xB5, 0x47);     // 120 Hz
     static final int ACCENT = HZ60;
     static final int SUCCESS = Color.rgb(0x6F, 0xD3, 0xA0);
-    static final int DANGER = Color.rgb(0xFF, 0x6B, 0x6B);
     private static final int PRESS = 0x24FFFFFF;
 
     static final Typeface MEDIUM = Typeface.create("sans-serif-medium", Typeface.NORMAL);
@@ -277,5 +275,4 @@ final class Ui {
         return pill;
     }
 
-    static ColorDrawable clear() { return new ColorDrawable(Color.TRANSPARENT); }
 }

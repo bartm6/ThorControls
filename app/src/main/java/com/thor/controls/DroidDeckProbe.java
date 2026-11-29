@@ -33,7 +33,7 @@ final class DroidDeckProbe {
     }
 
     /** Resolve Steam App IDs using DroidDeck's own cached game library.
-     * Called only after the user selects Find name, never in the FPS critical path.
+     * Called by the background name lookup, never in the refresh-rate path.
      * Returns null if this game isn't in the local library. */
     static String gameName(Context context, String id) {
         if (!hasPermission(context) || id == null || !id.matches("[0-9]{1,18}")) return null;

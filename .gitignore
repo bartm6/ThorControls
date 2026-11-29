@@ -16,3 +16,8 @@ node_modules/
 charging-report.txt
 swap-report.txt
 *-report.txt
+
+# Archives and builds never belong in the repo
+*.zip
+*.apk
+*.aab

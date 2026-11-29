@@ -45,13 +45,19 @@ public final class AppMonitorService extends AccessibilityService {
     private ContentObserver displayModeObserver;
     private BroadcastReceiver screenReceiver;
     private final Runnable resumeRates = this::refreshCurrentRate;
+    /** Window-change events come in bursts: look at the screens once, after the burst. */
+    private static final long WINDOW_SETTLE_MS = 250L;
+    private final Runnable checkTopScreen = this::checkTopScreen;
+    /** Game polling stops while the screen is off and resumes when it comes back. */
+    private boolean screenOff;
+    private static final long POLL_MS = 1_000L;
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         cleaned = false;
         profiles = new ProfileStore(this);
-        rates = new RateController(this, this::scheduleRateRefresh);
+        rates = new RateController(this);
         // The bottom display can disappear during TOP-only mode or sleep.
         // Resume a profile only after the dual-screen mode has settled.
         displayModeObserver = new ContentObserver(main) {
@@ -67,6 +73,7 @@ public final class AppMonitorService extends AccessibilityService {
             @Override public void onReceive(Context context, Intent intent) {
                 scheduleRateRefresh();
                 if (sleeper != null) sleeper.refresh();
+                onScreenPower(Intent.ACTION_SCREEN_OFF.equals(intent.getAction()));
             }
         };
         IntentFilter screenEvents = new IntentFilter();
@@ -164,6 +171,19 @@ public final class AppMonitorService extends AccessibilityService {
         rates.resumeTemporaryRestore();
     }
 
+    /** Screen off: stop game polling (nothing to switch). Screen on: pick it up again. */
+    private void onScreenPower(boolean off) {
+        if (off == screenOff) return;
+        screenOff = off;
+        if (off) {
+            main.removeCallbacks(checkTopScreen);
+            stopRetroWatcher();
+            stopDroidWatcher();
+        } else {
+            reapplyForeground();
+        }
+    }
+
     /** The chosen-apps list changed: re-evaluate the app on screen. */
     private void reapplyForeground() {
         if (profiles == null || !profiles.enabled() || activePkg == null) return;
@@ -230,8 +250,24 @@ public final class AppMonitorService extends AccessibilityService {
                 }
             }
         }
-        if (target == null) target = topScreenTarget();
-        if (target == null) return;
+        if (target == null) {
+            // No usable package in the event (window bursts, system UI): read the
+            // screens once the burst is over instead of on every event.
+            main.removeCallbacks(checkTopScreen);
+            main.postDelayed(checkTopScreen, WINDOW_SETTLE_MS);
+            return;
+        }
+        main.removeCallbacks(checkTopScreen);
+        handleTarget(target);
+    }
+
+    private void checkTopScreen() {
+        if (profiles == null || !profiles.enabled() || screenOff) return;
+        WindowTarget target = topScreenTarget();
+        if (target != null) handleTarget(target);
+    }
+
+    private void handleTarget(WindowTarget target) {
         if (target.pkg.equals(activePkg) && ProfileStore.isRetroArch(target.pkg)) return;
         // DroidDeck can expose its frontend while a game remains on the top display
         // (for example, when the user taps a bottom-screen control). Its actual
@@ -285,7 +321,7 @@ public final class AppMonitorService extends AccessibilityService {
     }
 
     private void startRetroWatcher(String pkg) {
-        if (retroExecutor == null || retroExecutor.isShutdown()) return;
+        if (screenOff || retroExecutor == null || retroExecutor.isShutdown()) return;
         retroResolved = false;
         long token = ++generation;
         final int[] misses = {0};
@@ -307,7 +343,7 @@ public final class AppMonitorService extends AccessibilityService {
                 misses[0] = 0;
                 main.post(() -> applyRetroStatus(pkg, token, status));
             }
-        }, 0, 700, TimeUnit.MILLISECONDS);
+        }, 0, POLL_MS, TimeUnit.MILLISECONDS);
     }
 
     private void applyRetroStatus(String pkg, long token, RetroArchProbe.Status status) {
@@ -326,7 +362,7 @@ public final class AppMonitorService extends AccessibilityService {
     }
 
     private void startDroidWatcher(String pkg) {
-        if (retroExecutor == null || retroExecutor.isShutdown()) return;
+        if (screenOff || retroExecutor == null || retroExecutor.isShutdown()) return;
         droidResolved = false;
         long token = ++generation;
         final int[] misses = {0};
@@ -349,7 +385,7 @@ public final class AppMonitorService extends AccessibilityService {
                 // Never delay the FPS change waiting for the game's title.
                 main.post(() -> applyDroidState(pkg, token, status));
             }
-        }, 0, 800, TimeUnit.MILLISECONDS);
+        }, 0, POLL_MS, TimeUnit.MILLISECONDS);
     }
 
     private void applyDroidState(String pkg, long token, DroidDeckProbe.State state) {
@@ -435,6 +471,7 @@ public final class AppMonitorService extends AccessibilityService {
         if (cleaned) return;
         cleaned = true;
         main.removeCallbacks(resumeRates);
+        main.removeCallbacks(checkTopScreen);
         if (screens != null) {
             screens.stop();
             screens = null;

@@ -28,7 +28,6 @@ final class SettingsSheet {
     private Dialog dialog;
     private LinearLayout body;
 
-    private boolean showPairing;
     private String grantResult;
 
     SettingsSheet(MainActivity activity, ProfileStore profiles) {
@@ -211,6 +210,59 @@ final class SettingsSheet {
                 + "Start tap still works in games.", toggle, null);
         if (on && !isMonitoringEnabled(activity))
             note("Needs App detection, below. After updating, turn App detection off and on once.");
+        TextView test = ui.textButton("Test", Ui.ACCENT);
+        test.setOnClickListener(v -> buttonTest());
+        row("Button test", "Shows how the Thor reports each button you press.", test, null);
+    }
+
+    /**
+     * Lists every input while open: buttons the service sees (key filter) and
+     * joystick-style input only the app sees (a D-pad reported as a "hat" axis).
+     */
+    private void buttonTest() {
+        TextView log = ui.text("Press Start, D-pad up and D-pad down…\n", 14, Ui.WHITE, false);
+        log.setPadding(ui.dp(24), ui.dp(12), ui.dp(24), ui.dp(12));
+        log.setMinLines(10);
+        log.setFocusable(true);
+        log.setFocusableInTouchMode(true);
+        java.util.ArrayDeque<String> lines = new java.util.ArrayDeque<>();
+        Runnable show = () -> log.setText(String.join("\n", lines));
+        java.util.function.Consumer<String> add = line -> {
+            if (lines.size() >= 12) lines.removeFirst();
+            lines.addLast(line);
+            show.run();
+        };
+        float[] hat = new float[2];
+        log.setOnGenericMotionListener((v, e) -> {
+            float x = e.getAxisValue(android.view.MotionEvent.AXIS_HAT_X);
+            float y = e.getAxisValue(android.view.MotionEvent.AXIS_HAT_Y);
+            if (x != hat[0] || y != hat[1]) {
+                hat[0] = x;
+                hat[1] = y;
+                String dir = y > 0.5f ? "down" : y < -0.5f ? "up" : x > 0.5f ? "right" : x < -0.5f ? "left" : "released";
+                add.accept("App: D-pad as joystick axis (hat): " + dir);
+            }
+            return true;
+        });
+        AlertDialog dialog = new AlertDialog.Builder(activity)
+                .setTitle("Button test")
+                .setView(log)
+                .setPositiveButton("Done", null)
+                .create();
+        dialog.setOnShowListener(d -> {
+            log.requestFocus();
+            ScreenMover.watch(event -> {
+                if (event.getAction() != android.view.KeyEvent.ACTION_DOWN || event.getRepeatCount() > 0) return;
+                add.accept("Service: button " + android.view.KeyEvent.keyCodeToString(event.getKeyCode())
+                        .replace("KEYCODE_", "") + " (" + event.getKeyCode() + ")");
+            });
+        });
+        dialog.setOnDismissListener(d -> ScreenMover.stopWatching());
+        dialog.setOnKeyListener((d, keyCode, event) -> {
+            if (keyCode == android.view.KeyEvent.KEYCODE_BACK) return false;
+            return true;                                // keep buttons inside the test
+        });
+        dialog.show();
     }
 
     // ------------------------------------------------------------ permissions
@@ -224,11 +276,10 @@ final class SettingsSheet {
         permission("App detection", "Sees which app is open (accessibility).",
                 isMonitoringEnabled(activity), "Turn on",
                 () -> activity.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
-        boolean games = LocalAdbGrant.granted(activity);
-        permission("Game detection", "Optional. Separate rates per RetroArch or Steam game.",
+        boolean games = DroidDeckProbe.hasPermission(activity);
+        permission("Game detection", "Optional. Separate rates per DroidDeck Steam game.",
                 games, "Enable", this::grantGameDetection);
         if (!games && grantResult != null) note(grantResult);
-        if (!games && showPairing) drawPairing();
     }
 
     private void permission(String name, String detail, boolean granted, String actionLabel,
@@ -249,69 +300,14 @@ final class SettingsSheet {
         refresh();
         new Thread(() -> {
             RateController.grantOwnDumpPermission();
-            boolean granted = LocalAdbGrant.granted(activity.getApplicationContext());
+            boolean granted = DroidDeckProbe.hasPermission(activity.getApplicationContext());
             activity.runOnUiThread(() -> {
                 if (!isShowing()) return;
-                showPairing = !granted;
                 grantResult = granted ? null
-                        : "Automatic setup isn't available on this firmware. Pair over wireless debugging instead:";
+                        : "Couldn't enable it: AYN's system bridge didn't grant the permission.";
                 refresh();
             });
         }, "ThorPermissionGrant").start();
-    }
-
-    private void drawPairing() {
-        LinearLayout box = ui.card();
-        TextView open = ui.textButton("Open Wireless debugging", Ui.ACCENT);
-        open.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        open.setPadding(0, 0, 0, 0);
-        open.setOnClickListener(v -> activity.startActivity(
-                new Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)));
-        box.addView(open);
-        EditText port = input("Pairing port", false);
-        EditText code = input("Pairing code (6 digits)", true);
-        EditText connect = input("Connection port (optional)", false);
-        box.addView(port);
-        box.addView(code);
-        box.addView(connect);
-        TextView result = ui.text("", 12, Ui.MUTED, false);
-        box.addView(result);
-        Button pair = ui.action("Pair and enable");
-        pair.setOnClickListener(v -> {
-            pair.setEnabled(false);
-            LocalAdbGrant.pairAndGrant(activity, port.getText().toString(),
-                    code.getText().toString(), connect.getText().toString(),
-                    (message, granted) -> activity.runOnUiThread(() -> {
-                        if (!isShowing()) return;
-                        pair.setEnabled(true);
-                        result.setText(message);
-                        if (granted && LocalAdbGrant.granted(activity)) {
-                            showPairing = false;
-                            grantResult = null;
-                            refresh();
-                        }
-                    }));
-        });
-        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pp.topMargin = ui.dp(10);
-        box.addView(pair, pp);
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        bp.topMargin = ui.dp(8);
-        body.addView(box, bp);
-    }
-
-    private EditText input(String hint, boolean secret) {
-        EditText field = new EditText(activity);
-        field.setSingleLine(true);
-        field.setHint(hint);
-        field.setHintTextColor(Ui.MUTED);
-        field.setTextColor(Ui.WHITE);
-        field.setTextSize(15);
-        field.setInputType(InputType.TYPE_CLASS_NUMBER
-                | (secret ? InputType.TYPE_NUMBER_VARIATION_PASSWORD : 0));
-        return field;
     }
 
     // ------------------------------------------------------------ app

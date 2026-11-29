@@ -73,8 +73,7 @@ final class RateController {
     private boolean wokeBottom;
     private long wokeAt;
 
-    /** The second argument is unused since v1.0.12 (retries are internal). */
-    RateController(Context context, Runnable unused) {
+    RateController(Context context) {
         this.context = context.getApplicationContext();
         this.resolver = this.context.getContentResolver();
         this.prefs = new ProfileStore(context).preferences();

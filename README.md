@@ -13,8 +13,14 @@ and ThorControls switches the Thor's refresh rate whenever you open them.
 - **Bottom screen sleep.** The bottom screen turns black after the number of
   seconds you choose without a touch. Double-tap to wake it. Any app can keep
   it awake.
-- **Small and quick.** No ads, no tracking, no accounts. Plain Android views
-  on a true-black background for the OLED screens.
+- **Screen gestures.** Hold Start to swap the apps on the two screens, or
+  hold Start + D-pad down/up to move one app. Apps keep running.
+- **Charging loop fix.** When the charger keeps connecting and disconnecting
+  (charging animation over and over, fans pulsing with the lid closed),
+  ThorControls switches Charging separation off and on again for you.
+- **Small and quick.** No ads, no tracking, no accounts. Plain Android views,
+  no animations. The background is a very dark gray rather than pure black,
+  which avoids OLED smearing while scrolling.
 
 ## Install
 
@@ -36,7 +42,7 @@ ThorControls asks for two permissions. Both are in **Settings** (gear icon).
 |---|---|
 | **Modify system settings** | To change the refresh rate. |
 | **App detection** (accessibility) | To see which app is open on the top screen, and to notice touches on the bottom screen for bottom screen sleep. |
-| **Game detection** (optional) | Separate rates per DroidDeck Steam game. Uses AYN's built-in system bridge, with a wireless-debugging pairing fallback. |
+| **Game detection** (optional) | Separate rates per DroidDeck Steam game. Turned on with one tap through AYN's built-in system bridge. |
 
 ## Using it
 
@@ -46,17 +52,26 @@ tap **Done**. Use the search box or the *Selected* filter to find them.
 **Set a rate.** Every app has a switch: **Manual** (use the Thor's own
 setting), **60** or **120**. 60 Hz shows in blue, 120 Hz in amber.
 
-**Details.** Tap an app's row to open its details:
+**Dropdown.** Emulators and DroidDeck have a dropdown (tap the row):
 
-- **Gameplay** (emulators and DroidDeck): the rate while a game is running.
-  *Menu* means it uses the app's own rate.
-- **Detected games**: one rate per game. Tap a name to rename it, or
-  **Find name** for Steam games.
-- **Keep bottom screen awake**: shown while bottom screen sleep is on.
-- **Add to category**: sort apps into your own sections. Use **Edit** on a
-  section to rename or delete it.
-- **Remove**: take the app off your list. Its rates are kept if you add it
-  back.
+- **Gameplay**: the rate while a game is running. *Menu* means it uses the
+  app's own rate.
+- **Detected games**: one rate per game. DroidDeck Steam game names are
+  found automatically the first time a game is seen and saved, so each is
+  looked up only once. If that fails, it tries again the next time the game
+  is noticed (at most every 5 minutes). Tap a name to rename it yourself, or
+  **Find name** to try right away.
+
+Other apps have no dropdown.
+
+**Groups.** Tap an app's name for its menu: move it to a group, create a new
+group, take it out of its group, or remove it from your list (its rates are
+kept if you add it back). Grouped apps show as `RetroArch/Emulators` and sit
+in that group's section. Use **Edit** on a section to rename or delete it.
+
+**Sleep off.** While bottom screen sleep is on, each app has a **Sleep off**
+button next to its rate switch. Turned on (✓ Sleep off), the bottom screen
+never sleeps while that app is open.
 
 **Master switch.** The switch in the top bar turns automatic switching on or
 off. While it's off, the list is dimmed and the Thor goes back to its own
@@ -79,14 +94,60 @@ number of seconds from 5 to 86,400.
   panel, so black pixels are switched off.
 - **Double-tap** it to wake it. Single taps while it's asleep do nothing.
 - Opening an app on the bottom screen restarts the countdown.
-- It does nothing while the bottom screen is already off or the Thor is
-  asleep.
-- Tick **Keep bottom screen awake** in an app's details to stop it from
-  sleeping while that app is open on the top screen.
+- Black stays black: if the bottom screen was asleep when the Thor went to
+  standby, the lid closed or the bottom screen was switched off, it's still
+  black when it comes back, until you double-tap it. If it was awake, it comes
+  back awake with a fresh countdown.
+- Turn on **Sleep off** next to an app to stop the bottom screen from sleeping
+  while that app is open on the top screen.
+
+### Screen gestures
+
+Turn them on in **Settings → Screens → Start button gestures**. After the
+first install with this feature, turn **App detection** off and on once so
+Android lets ThorControls see button presses.
+
+| You do | What happens |
+|---|---|
+| Hold **Start** (half a second) and let go | The front apps on the top and bottom screens swap. |
+| Hold **Start** + **D-pad down** | The top screen's app moves to the bottom. |
+| Hold **Start** + **D-pad up** | The bottom screen's app moves to the top. |
+| Tap **Start** quickly | A normal Start press for the game. |
+
+- Apps keep running while they move (same as Pathfinder and Wayfinder).
+- Launchers never move. If a screen has no app, there's nothing to move
+  there; nothing pops up.
+- Moving an app to the bottom screen wakes it: a black (asleep) bottom
+  screen is woken, and a switched-off one (top-only mode) is switched on
+  first. Moving an app up never wakes the bottom screen.
+- A quick Start tap is held back for a moment and re-sent, so games still get
+  it. The re-sent press comes from a virtual controller, which almost every
+  game accepts.
+- Moves use `am display move-stack` through AYN's system bridge, so no
+  Shizuku or wireless debugging is needed.
+
+### Charging loop fix
+
+Some Thors get stuck in a loop while charging: the charger keeps
+"connecting" and "disconnecting", the charging animation plays over and over,
+and with the lid closed the fans keep spinning up. Switching **Charging
+separation** off and on stops it, so ThorControls can do that for you.
+
+Turn it on in **Settings → Charging → Fix charging loop**. Then:
+
+- 4 connect/disconnect events within 30 seconds count as a loop.
+- ThorControls flips AYN's `is_charging_separation` setting and back, then
+  watches for 8 seconds. If the loop goes on, it tries again (up to 3
+  rounds, with longer pauses).
+- Your own Charging separation setting is always put back.
+- After a run it waits 60 seconds before acting again.
+- It also works with the lid closed.
+
+**Fix it now** runs the same fix once. Settings also shows when it last ran.
 
 ### Backup
 
-**Settings → Back up settings** saves your apps, categories, rates and
+**Settings → Back up settings** saves your apps, groups, rates and
 settings to a JSON file. **Restore settings** loads one.
 
 ## How it works
@@ -104,11 +165,18 @@ display, plus a 1×1 pixel watcher that notices touches there.
 
 ## Privacy
 
-- No analytics, ads or accounts.
-- Network use: RetroArch's status on `127.0.0.1` only, Steam names only when
-  you tap **Find name**, and GitHub only when you check for updates.
+- No analytics, ads or accounts, and no third-party libraries.
+- Network use: RetroArch's status on `127.0.0.1` only; Steam's store API to
+  find a DroidDeck game's name, only when DroidDeck's own library doesn't have
+  it and only until the name is found (it's saved on the device); and GitHub
+  only when you check for updates.
 - The accessibility service reads which app is open and notices touches on
-  the bottom screen. It doesn't read keystrokes or screen text.
+  the bottom screen. With screen gestures on, it reacts to Start and the
+  D-pad only while Start is held; every other button passes through
+  untouched. It doesn't record keystrokes or read screen text.
+- With the charging loop fix on, ThorControls listens for charger
+  connect/disconnect events and changes only AYN's `is_charging_separation`
+  setting (and always restores it).
 
 ## Building
 
@@ -164,6 +232,19 @@ over.
 | `MainActivity`, `SettingsSheet`, `AppPicker`, `Ui` | The interface. |
 | `RetroArchProbe`, `DroidDeckProbe`, `ActivityModeDetector` | Gameplay detection. |
 | `AppUpdater` | Verified updates from GitHub Releases. |
+
+## Battery
+
+ThorControls is built to use as little power as possible while staying quick:
+
+- No background polling for normal apps: Android tells the accessibility
+  service when the app on screen changes. Bursts of window events are
+  handled once, after the burst (a quarter second).
+- RetroArch and DroidDeck are checked once a second, and only while they're
+  open on the top screen and the screen is on.
+- Bottom screen sleep, the charging loop fix and screen gestures only react
+  to events (a touch, a charger event, a button). They never poll.
+- Refresh-rate changes are written only when the rate actually has to change.
 
 ## Compatibility
 

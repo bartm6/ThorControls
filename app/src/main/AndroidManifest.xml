@@ -7,8 +7,6 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Only used when the user taps Check for updates to install a GitHub APK. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- Only for the user-initiated local ADB pairing workflow. -->
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Resolve labels/icons for launchable apps the accessibility service observes. -->
     <queries>
         <intent>

@@ -181,6 +181,13 @@ if (secret.length) fail('Refusing to upload private files:\n    ' + secret.join(
   '\n  Move them out of the project folder (they are covered by .gitignore once moved back).');
 ok('No signing keys or private files will be uploaded');
 
+// Never upload archives, builds, diagnostic reports or anything big.
+const junk = candidates.filter((f) => /\.(zip|7z|rar|apk|aab)$|(^|\/)[\w.-]*report[\w.-]*\.txt$/i.test(f)
+  || (fs.existsSync(f) && fs.statSync(f).size > 5 * 1024 * 1024));
+if (junk.length) fail('Refusing to upload these files (archives, APKs, reports or over 5 MB):\n    '
+  + junk.join('\n    ') + '\n  Remove them from Git with:  git rm --cached "<file>"   (the file stays in your folder)');
+ok('No archives, reports or large files');
+
 // ---------------------------------------------------- 3. local build check
 function findSdk() {
   const home = os.homedir();

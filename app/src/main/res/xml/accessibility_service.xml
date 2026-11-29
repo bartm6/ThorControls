@@ -3,7 +3,7 @@
     android:description="@string/accessibility_description"
     android:accessibilityEventTypes="typeWindowStateChanged|typeWindowsChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:notificationTimeout="0"
+    android:notificationTimeout="100"
     android:canRetrieveWindowContent="true"
     android:canRequestFilterKeyEvents="true"
     android:accessibilityFlags="flagRetrieveInteractiveWindows|flagRequestFilterKeyEvents" />

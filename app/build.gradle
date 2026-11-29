@@ -53,23 +53,10 @@ android {
         }
     }
 
-    packaging {
-        jniLibs {
-            // Compress native ADB libraries for a smaller GitHub download.
-            // Android extracts them on install, increasing installed disk usage.
-            useLegacyPackaging = true
-        }
-    }
-
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
 }
 
-// These are required for the existing on-device wireless ADB pairing flow.
-// Conscrypt's own consumer keep rules protect its JNI/reflective entry points.
-dependencies {
-    implementation 'com.github.MuntashirAkon:libadb-android:3.1.1'
-    implementation 'org.conscrypt:conscrypt-android:2.5.3'
-}
+// No third-party libraries: everything uses the Android framework.
