@@ -1,13 +1,13 @@
 package com.thor.controls;
 
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.LayerDrawable;
-import android.graphics.drawable.StateListDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
@@ -93,19 +93,10 @@ final class Ui {
         return bg;
     }
 
-    /**
-     * Background with a d-pad focus highlight only. Nothing changes on touch,
-     * so starting a scroll never flashes a row. No ripple, no animation.
-     */
+    /** Touch ripple and d-pad focus highlight on top of an optional background. */
     Drawable pressable(Drawable content, int radius) {
-        Drawable base = content != null ? content : new ColorDrawable(Color.TRANSPARENT);
-        Drawable highlight = new LayerDrawable(new Drawable[] { base, rounded(PRESS, radius, 0) });
-        StateListDrawable states = new StateListDrawable();
-        states.addState(new int[] { android.R.attr.state_focused }, highlight);
-        states.addState(new int[0], base);
-        states.setEnterFadeDuration(0);
-        states.setExitFadeDuration(0);
-        return states;
+        GradientDrawable mask = rounded(Color.WHITE, radius, 0);
+        return new RippleDrawable(ColorStateList.valueOf(PRESS), content, mask);
     }
 
     /** No motion at all on a scrolling container: no stretch, no fading scroll bar or edges. */

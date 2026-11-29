@@ -231,6 +231,7 @@ final class AppPicker {
             view.setGravity(Gravity.CENTER_VERTICAL);
             view.setPadding(ui.dp(2), ui.dp(8), ui.dp(2), ui.dp(8));
             view.setMinimumHeight(ui.dp(60));
+            view.setBackground(ui.pressable(null, 12));
             view.setLayoutParams(new AbsListView.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(ui.dp(36), ui.dp(36));

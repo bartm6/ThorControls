@@ -7,8 +7,6 @@
         <item name="android:windowActionModeOverlay">true</item>
         <item name="android:colorAccent">#7FB2FF</item>
         <item name="android:colorControlActivated">#7FB2FF</item>
-        <!-- No ripples anywhere: switches, checkboxes, menus and dialogs included. -->
-        <item name="android:colorControlHighlight">#00000000</item>
         <item name="android:windowBackground">#14161A</item>
         <item name="android:alertDialogTheme">@style/DialogTheme</item>
         <!-- No window animations: screens and dialogs appear instantly. -->
@@ -18,7 +16,6 @@
         <item name="android:colorAccent">#7FB2FF</item>
         <item name="android:colorBackground">#1F2228</item>
         <item name="android:textColorPrimary">#ECEFF3</item>
-        <item name="android:colorControlHighlight">#00000000</item>
         <item name="android:windowAnimationStyle">@null</item>
     </style>
 </resources>
