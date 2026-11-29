@@ -62,7 +62,7 @@ final class AppPicker {
     }
 
     private void open() {
-        dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar);
+        dialog = new Dialog(activity, R.style.FullScreenDialog);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         LinearLayout root = new LinearLayout(activity);
@@ -139,6 +139,7 @@ final class AppPicker {
         Window window = dialog.getWindow();
         if (window != null) {
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            Ui.paintBars(window);
             window.setBackgroundDrawable(new ColorDrawable(Ui.BG));
         }
         Ui.still(dialog);

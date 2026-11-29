@@ -36,7 +36,7 @@ final class ProfileStore {
     private static final String CATEGORIES = "categories";
     private static final String CATEGORY = "category.";
     private static final String GAMES = "games";
-    private static final String GAME_NAME = "game.name.";
+    static final String GAME_NAME = "game.name.";
     static final String BOTTOM_SLEEP_ENABLED = "bottom.sleep.enabled";
     static final String BOTTOM_SLEEP_SECONDS = "bottom.sleep.seconds";
     static final int MIN_SLEEP_SECONDS = 5;
@@ -195,6 +195,20 @@ final class ProfileStore {
             if (!GameTitles.unresolved(cached)) return cached;
         }
         return name;
+    }
+
+    /** Steam app id of a DroidDeck Steam game profile, or null for any other id. */
+    static String steamIdOf(String gameId) {
+        if (gameId == null || !gameId.startsWith(DROIDDECK_STEAM)) return null;
+        String id = gameId.substring(DROIDDECK_STEAM.length());
+        return id.matches("[0-9]{1,10}") ? id : null;
+    }
+
+    /** A name found automatically: stored only if the game has no real name yet. */
+    void storeFoundName(String gameId, String title) {
+        if (GameTitles.unresolved(title)) return;
+        if (!GameTitles.unresolved(p.getString(GAME_NAME + gameId, null))) return;
+        p.edit().putString(GAME_NAME + gameId, title.trim()).apply();
     }
 
     /** The user's own name for a game (also used for Steam lookups). */

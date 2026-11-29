@@ -8,7 +8,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 
-/** Local cache, DroidDeck library, then Steam; invoked only by the user. */
+/** Saved names file, DroidDeck's library, then Steam's store API. Blocking: worker thread. */
 final class SteamTitleResolver {
     private SteamTitleResolver() { }
 

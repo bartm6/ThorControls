@@ -60,6 +60,13 @@ public final class MainActivity extends Activity {
     private final Set<String> expanded = new HashSet<>();
     private final Set<String> collapsedCategories = new HashSet<>();
     private final Set<String> queuedTitles = new HashSet<>();
+    /** A game name was found in the background: update that app's row. */
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener nameFound =
+            (prefs, key) -> {
+                if (key == null || !key.startsWith(ProfileStore.GAME_NAME)) return;
+                String pkg = ProfileStore.packageOfGame(key.substring(ProfileStore.GAME_NAME.length()));
+                if (pkg != null) refresh(pkg);
+            };
     private ExecutorService titleExecutor;
 
     // ------------------------------------------------------------ lifecycle
@@ -73,6 +80,7 @@ public final class MainActivity extends Activity {
         icons = new IconCache(this, ui.dp(36));
         settings = new SettingsSheet(this, profiles);
         icons.preload(profiles.selectedApps());
+        Ui.paintBars(getWindow());
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -101,7 +109,14 @@ public final class MainActivity extends Activity {
         drawSetupBanner();
         rebuildRows();
         if (settings.isShowing()) settings.refresh();
+        profiles.preferences().registerOnSharedPreferenceChangeListener(nameFound);
         updater.onResume();
+    }
+
+    @Override
+    protected void onPause() {
+        profiles.preferences().unregisterOnSharedPreferenceChangeListener(nameFound);
+        super.onPause();
     }
 
     @Override

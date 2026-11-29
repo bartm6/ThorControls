@@ -113,6 +113,16 @@ final class Ui {
         if (dialog.getWindow() != null) dialog.getWindow().setWindowAnimations(0);
     }
 
+    /** Status and navigation bars in the app's background colour (while this window shows). */
+    static void paintBars(android.view.Window window) {
+        if (window == null) return;
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_TRANSLUCENT_STATUS
+                | android.view.WindowManager.LayoutParams.FLAG_TRANSLUCENT_NAVIGATION);
+        window.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        window.setStatusBarColor(BG);
+        window.setNavigationBarColor(BG);
+    }
+
     void makePressable(View view, int radius) {
         view.setBackground(pressable(null, radius));
         view.setFocusable(true);

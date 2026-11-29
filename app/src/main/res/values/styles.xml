@@ -12,6 +12,17 @@
         <!-- No window animations: screens and dialogs appear instantly. -->
         <item name="android:windowAnimationStyle">@null</item>
     </style>
+    <!-- Full-screen screens (Settings, Choose apps): same bars and background as the app. -->
+    <style name="FullScreenDialog" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">#14161A</item>
+        <item name="android:navigationBarColor">#14161A</item>
+        <item name="android:windowBackground">#14161A</item>
+        <item name="android:colorAccent">#7FB2FF</item>
+        <item name="android:colorControlActivated">#7FB2FF</item>
+        <item name="android:alertDialogTheme">@style/DialogTheme</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
     <style name="DialogTheme" parent="android:style/Theme.Material.Dialog.Alert">
         <item name="android:colorAccent">#7FB2FF</item>
         <item name="android:colorBackground">#1F2228</item>

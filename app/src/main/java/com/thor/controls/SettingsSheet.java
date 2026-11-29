@@ -40,7 +40,7 @@ final class SettingsSheet {
     boolean isShowing() { return dialog != null && dialog.isShowing(); }
 
     void show() {
-        dialog = new Dialog(activity, android.R.style.Theme_Material_NoActionBar);
+        dialog = new Dialog(activity, R.style.FullScreenDialog);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -70,6 +70,7 @@ final class SettingsSheet {
         Window window = dialog.getWindow();
         if (window != null) {
             window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+            Ui.paintBars(window);
             window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Ui.BG));
         }
         dialog.setOnDismissListener(d -> activity.onSettingsClosed());
