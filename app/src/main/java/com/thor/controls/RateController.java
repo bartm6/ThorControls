@@ -333,6 +333,18 @@ final class RateController {
 
     // --------------------------------------------------------- bridge
 
+    /**
+     * Test only (Settings > Screens): moves a task to a display through AYN's
+     * bridge and returns what it printed, or null without a bridge. Background thread.
+     */
+    static String moveTaskToDisplay(int taskId, int displayId) {
+        if (taskId <= 0 || displayId < 0) return null;
+        return ThorBridge.output("am display move-stack " + taskId + " " + displayId);
+    }
+
+    /** Test only: Android's task list as the bridge sees it. Background thread. */
+    static String taskList() { return ThorBridge.output("am stack list"); }
+
     /** AYN's "Charging separation" switch (0 = off, 1 = on). Background thread. */
     static boolean setChargingSeparation(boolean on) {
         return ThorBridge.run("settings put system " + ChargingLoopGuard.SETTING + " " + (on ? 1 : 0));
@@ -347,29 +359,34 @@ final class RateController {
     private static final class ThorBridge {
         private static IBinder service;
 
-        static synchronized boolean run(String command) {
+        static boolean run(String command) {
+            String text = output(command);
+            return text != null && !text.toLowerCase(Locale.ROOT).contains("permission denied");
+        }
+
+        /** What the command printed ("" if nothing), or null if the bridge isn't there. */
+        static synchronized String output(String command) {
             try {
                 if (service == null || !service.isBinderAlive()) {
                     Method get = Class.forName("android.os.ServiceManager")
                             .getDeclaredMethod("getService", String.class);
                     service = (IBinder) get.invoke(null, "PServerBinder");
                 }
-                if (service == null) return false;
+                if (service == null) return null;
                 Parcel data = Parcel.obtain();
                 Parcel reply = Parcel.obtain();
                 try {
                     data.writeStringArray(new String[] {command, "1"});
-                    if (!service.transact(0, data, reply, 0)) return false;
+                    if (!service.transact(0, data, reply, 0)) return null;
                     byte[] out = reply.createByteArray();
-                    String text = out == null ? "" : new String(out, StandardCharsets.UTF_8);
-                    return !text.toLowerCase(Locale.ROOT).contains("permission denied");
+                    return out == null ? "" : new String(out, StandardCharsets.UTF_8);
                 } finally {
                     reply.recycle();
                     data.recycle();
                 }
             } catch (Exception | LinkageError e) {
                 Log.w(TAG, "AYN bridge unavailable: " + command, e);
-                return false;
+                return null;
             }
         }
     }

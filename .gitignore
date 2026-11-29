@@ -11,3 +11,8 @@ local.properties
 *.keystore
 *.p12
 node_modules/
+
+# Diagnostic reports from tools/*.ps1 (never commit)
+charging-report.txt
+swap-report.txt
+*-report.txt
