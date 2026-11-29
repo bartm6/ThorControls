@@ -20,7 +20,6 @@ import { fileURLToPath } from 'node:url';
 const REPO_URL = 'https://github.com/bartm6/ThorControls.git';
 const ACTIONS_URL = 'https://github.com/bartm6/ThorControls/actions';
 const RELEASES_URL = 'https://github.com/bartm6/ThorControls/releases';
-const SECRETS_URL = 'https://github.com/bartm6/ThorControls/settings/secrets/actions';
 const GRADLE_FILE = 'app/build.gradle';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -242,8 +241,13 @@ if (staged) {
   console.log(gitTry('status', '--short').out.split('\n').map((l) => '    ' + l).join('\n'));
   if (!noBump) {
     // Every deploy gets its own version, so GitHub can publish it as a new
-    // prerelease and the in-app updater sees it as newer.
+    // prerelease and the in-app updater sees it as newer. Skip numbers GitHub
+    // already has (e.g. after build.gradle was overwritten with an older one).
     published = bumpVersion().name;
+    while (gitTry('ls-remote', '--tags', 'origin', `refs/tags/v${published}`).out !== '') {
+      warn(`v${published} already exists on GitHub, so taking the next number`);
+      published = bumpVersion().name;
+    }
     git('add', GRADLE_FILE);
   }
   const message = option('-m', '--message')
@@ -275,10 +279,10 @@ if (!ahead) {
 git('push', '-u', 'origin', 'main');
 ok('Pushed to main');
 
+const tagTaken = (noBump || !staged)
+  && gitTry('ls-remote', '--tags', 'origin', `refs/tags/v${published}`).out !== '';
 console.log(`\n  GitHub is now building v${published} (about 5 minutes).`);
-if (noBump || !staged) console.log('  The version did not change, so this build will not become a new prerelease.');
+if (tagTaken) warn(`v${published} already exists on GitHub, so this build won't become a new prerelease.`);
 console.log(`  Watch it:     ${ACTIONS_URL}`);
 console.log(`  Prereleases:  ${RELEASES_URL}`);
-console.log('  No prerelease appears until the signing key is set up: npm run setup-signing');
-console.log(`  (it is already set up if ${SECRETS_URL} lists 4 THOR_ secrets)`);
 console.log('  Happy with a build? Actions > "Publish full release" > Run workflow.\n');
