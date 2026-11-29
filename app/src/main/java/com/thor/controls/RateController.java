@@ -387,6 +387,21 @@ final class RateController {
         return ThorBridge.run("settings put system " + ChargingLoopGuard.SETTING + " " + (on ? 1 : 0));
     }
 
+    /**
+     * Android's "Force activities to be resizable" developer option. On, every app gets the new
+     * screen's size when it moves; off, some apps keep the old size (cut off, or side bars).
+     */
+    static final String APPS_RESIZABLE = "force_resizable_activities";
+
+    static boolean appsResizable(Context context) {
+        return Settings.Global.getInt(context.getContentResolver(), APPS_RESIZABLE, 0) != 0;
+    }
+
+    /** Background thread. Android picks it up after a restart. */
+    static boolean setAppsResizable(boolean on) {
+        return ThorBridge.run("settings put global " + APPS_RESIZABLE + " " + (on ? 1 : 0));
+    }
+
     /** One-time grant of our own DUMP permission (DroidDeck detection). Background thread. */
     static boolean grantOwnDumpPermission() {
         return ThorBridge.run("pm grant com.thor.controls android.permission.DUMP");

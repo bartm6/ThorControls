@@ -211,6 +211,22 @@ final class SettingsSheet {
                 + "works in games.", toggle, null);
         if (on && !isMonitoringEnabled(activity))
             note("Needs App detection, below. After updating, turn App detection off and on once.");
+        boolean fit = RateController.appsResizable(activity);
+        TextView fitToggle = ui.onOff(fit);
+        fitToggle.setContentDescription("Fit apps to each screen");
+        fitToggle.setOnClickListener(v -> new Thread(() -> {
+            boolean done = RateController.setAppsResizable(!fit);
+            activity.runOnUiThread(() -> {
+                if (!done) android.widget.Toast.makeText(activity, "Couldn't change it (AYN bridge)",
+                        android.widget.Toast.LENGTH_SHORT).show();
+                else if (!fit) android.widget.Toast.makeText(activity, "Restart the Thor once to apply",
+                        android.widget.Toast.LENGTH_LONG).show();
+                refresh();
+            });
+        }, "fit-apps").start());
+        row("Fit apps to each screen", "Apps take the size of the screen they move to, instead of "
+                + "being cut off or getting side bars. Android's \"Force activities to be resizable\" "
+                + "option; needs one restart of the Thor. Some apps restart when moved.", fitToggle, null);
         TextView test = ui.textButton("Test", Ui.ACCENT);
         test.setOnClickListener(v -> buttonTest());
         row("Button test", "Shows how the Thor reports each button you press.", test, null);

@@ -69,6 +69,9 @@ public final class MainActivity extends Activity {
             };
     private ExecutorService titleExecutor;
 
+    /** Room the app name keeps beside the row controls; with less (bottom screen) they go under it. */
+    private static final int MIN_NAME_DP = 120;
+
     // ------------------------------------------------------------ lifecycle
 
     @Override
@@ -493,6 +496,10 @@ public final class MainActivity extends Activity {
         if (session) names.addView(ui.singleLine("Menu rate", 12, Ui.MUTED, false));
         row.addView(names, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        // Sleep off + rate switch: beside the name, or on a line below it on a narrow screen
+        // (the Thor's bottom screen) so nothing gets cut off.
+        LinearLayout controls = new LinearLayout(this);
+        controls.setGravity(Gravity.CENTER_VERTICAL);
         if (profiles.bottomSleepEnabled()) {
             // On: the bottom screen never sleeps while this app is open.
             boolean awake = profiles.keepAwake(pkg);
@@ -504,17 +511,31 @@ public final class MainActivity extends Activity {
             LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             sp.rightMargin = ui.dp(8);
-            row.addView(sleepOff, sp);
+            controls.addView(sleepOff, sp);
         }
-        row.addView(ui.rateSwitch("Manual", profiles.rate(app.id), hz -> setRate(pkg, app.id, hz)));
+        controls.addView(ui.rateSwitch("Manual", profiles.rate(app.id), hz -> setRate(pkg, app.id, hz)));
+        boolean narrow = !fitsBesideName(controls);
+        if (!narrow) row.addView(controls);
         TextView chevron = ui.text(hasDetails ? (open ? "▴" : "▾") : "", 14, Ui.MUTED, false);
         chevron.setGravity(Gravity.CENTER);
         row.addView(chevron, new LinearLayout.LayoutParams(ui.dp(28), ViewGroup.LayoutParams.WRAP_CONTENT));
         block.addView(row);
+        if (narrow) {
+            controls.setPadding(ui.dp(52), 0, 0, ui.dp(10));
+            block.addView(controls);
+        }
 
         if (open) block.addView(details(app, session, games));
         block.addView(ui.divider(ui.dp(52)));
         return block;
+    }
+
+    /** Room for the controls next to the icon, a readable name and the chevron on this screen? */
+    private boolean fitsBesideName(View controls) {
+        controls.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int screen = ui.dp(getResources().getConfiguration().screenWidthDp);
+        int besides = ui.dp(20 + 20 + 2 + 36 + 14 + 28) + ui.dp(MIN_NAME_DP);   // padding, icon, chevron
+        return controls.getMeasuredWidth() + besides <= screen;
     }
 
     private View details(Profile app, boolean session, List<Profile> games) {

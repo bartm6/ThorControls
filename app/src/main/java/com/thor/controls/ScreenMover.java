@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.PixelFormat;
+import android.graphics.Point;
+import android.graphics.Rect;
 import android.hardware.display.DisplayManager;
 import android.os.Handler;
 import android.os.Looper;
@@ -54,6 +56,8 @@ final class ScreenMover {
     private static final long HOLD_MS = 500L;
     /** Holding Start this long takes the controller (a tap stays a tap). */
     private static final long GRAB_MS = 200L;
+    /** After a move, how long apps get to resize before the size check in the report. */
+    private static final long FIT_CHECK_MS = 1_500L;
     private static final int THOR_BOTTOM_DISPLAY = 4;
     /** Bottom and top face buttons in the Thor's Xbox-style layout. */
     static final int MOVE_DOWN_BUTTON = KeyEvent.KEYCODE_BUTTON_A;
@@ -346,7 +350,48 @@ final class ScreenMover {
                     .append(", bottom task: ").append(low == null ? "none" : low.id);
             String result = move.run(top, low, bottomId);
             report(r.append("\nResult: ").append(result).toString());
+            main.postDelayed(() -> reportFit(r, topApp, bottomApp), FIT_CHECK_MS);
         });
+    }
+
+    /** Adds to the report whether each moved app took its new screen's size. Main thread. */
+    private void reportFit(StringBuilder r, String... packages) {
+        DisplayManager dm = service.getSystemService(DisplayManager.class);
+        SparseArray<List<AccessibilityWindowInfo>> all;
+        try {
+            all = service.getWindowsOnAllDisplays();
+        } catch (RuntimeException e) {
+            return;
+        }
+        for (String pkg : packages) {
+            if (pkg == null) continue;
+            for (int i = 0; i < all.size(); i++) {
+                Rect window = windowOf(all.valueAt(i), pkg);
+                Display display = dm == null ? null : dm.getDisplay(all.keyAt(i));
+                if (window == null || display == null) continue;
+                Point screen = new Point();
+                display.getRealSize(screen);
+                boolean fits = window.width() == screen.x;
+                r.append("\nSize of ").append(pkg).append(": ").append(window.width()).append('x')
+                        .append(window.height()).append(" on a ").append(screen.x).append('x')
+                        .append(screen.y).append(" screen").append(fits ? " (fits)" : " (kept its old size)");
+                break;
+            }
+        }
+        report(r.toString());
+    }
+
+    private static Rect windowOf(List<AccessibilityWindowInfo> windows, String pkg) {
+        for (AccessibilityWindowInfo window : windows) {
+            if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+            AccessibilityNodeInfo root = window.getRoot();
+            if (root == null || root.getPackageName() == null) continue;
+            if (!pkg.contentEquals(root.getPackageName())) continue;
+            Rect bounds = new Rect();
+            window.getBoundsInScreen(bounds);
+            return bounds;
+        }
+        return null;
     }
 
     /** Returns a short result for the report. */
