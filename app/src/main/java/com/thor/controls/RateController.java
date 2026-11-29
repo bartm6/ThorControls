@@ -334,8 +334,33 @@ final class RateController {
 
     // ---------------------------------------------- screen gestures (bridge)
 
-    /** Android's task list, front-most first per screen. Background thread. */
-    static String taskList() { return ThorBridge.output("am stack list"); }
+    /**
+     * The AYN bridge only hands back the first line a command prints, so the task list is
+     * joined into one line first. Which way works depends on whether the bridge runs a shell;
+     * the one that worked is remembered.
+     */
+    private static final String[] TASK_LIST_COMMANDS = {
+            "am stack list | tr '\\n' '\\t'",                  // bridge runs a shell
+            "sh -c am${IFS}stack${IFS}list|tr${IFS}\\\\n${IFS}\\\\t", // bridge runs the command directly
+            "am stack list",
+    };
+    private static volatile int taskListCommand = -1;
+
+    /** Android's task list, front-most first per screen, lines joined by tabs. Background thread. */
+    static String taskList() {
+        if (taskListCommand >= 0) return ThorBridge.output(TASK_LIST_COMMANDS[taskListCommand]);
+        String first = null;
+        for (int i = 0; i < TASK_LIST_COMMANDS.length; i++) {
+            String out = ThorBridge.output(TASK_LIST_COMMANDS[i]);
+            if (out == null) return null;
+            if (first == null) first = out;
+            if (out.contains("taskId=")) {
+                taskListCommand = i;
+                return out;
+            }
+        }
+        return first;
+    }
 
     /** Moves a root task (an app) to a display. Background thread. */
     static boolean moveTask(int rootTaskId, int displayId) {

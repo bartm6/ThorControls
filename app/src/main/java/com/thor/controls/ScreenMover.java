@@ -489,7 +489,7 @@ final class ScreenMover {
         static List<RootTask> parse(String text) {
             List<RootTask> result = new ArrayList<>();
             RootTask current = null;
-            for (String line : text.split("\r?\n")) {
+            for (String line : text.split("[\r\n\t]+")) {
                 Matcher header = HEADER.matcher(line);
                 if (header.find()) {
                     current = new RootTask(Integer.parseInt(header.group(1)), Integer.parseInt(header.group(2)));
