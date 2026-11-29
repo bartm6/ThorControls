@@ -13,6 +13,15 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
+        <!-- Launchers (top and bottom screen) are never moved by the Start gestures. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.SECONDARY_HOME" />
+        </intent>
         <!-- Allow detecting DroidDeck's optional game-state interface. -->
         <provider android:authorities="com.droiddeck.launcher.agent" />
     </queries>

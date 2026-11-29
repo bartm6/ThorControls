@@ -307,52 +307,46 @@ final class ScreenMover {
         Display bottom = bottomDisplay();
         if (bottom == null || bottom.getState() != Display.STATE_ON) return;
         Set<String> ignored = ignoredPackages();
-        Front topApp = frontApp(Display.DEFAULT_DISPLAY, ignored);
-        Front bottomApp = frontApp(bottom.getDisplayId(), ignored);
+        String topApp = frontApp(Display.DEFAULT_DISPLAY, ignored);
+        String bottomApp = frontApp(bottom.getDisplayId(), ignored);
         int bottomId = bottom.getDisplayId();
         String controller = grabbers.isEmpty() ? "not taken" : "taken on " + grabbers.size()
                 + " screen(s), D-pad " + (sawHat ? "seen" : "not seen");
         worker.execute(() -> {
             StringBuilder r = new StringBuilder(what)
                     .append("\nController: ").append(controller)
-                    .append("\nTop app: ").append(describe(topApp))
-                    .append("\nBottom app (display ").append(bottomId).append("): ").append(describe(bottomApp));
-            RootTask top = topApp != null && topApp.taskId > 0
-                    ? new RootTask(topApp.taskId, Display.DEFAULT_DISPLAY) : null;
-            RootTask low = bottomApp != null && bottomApp.taskId > 0
-                    ? new RootTask(bottomApp.taskId, bottomId) : null;
-            boolean needList = (topApp != null && top == null) || (bottomApp != null && low == null);
-            if (needList) {
-                // Fallback: find the tasks in Android's task list (through AYN's bridge).
+                    .append("\nTop app: ").append(topApp == null ? "none (launcher)" : topApp)
+                    .append("\nBottom app (display ").append(bottomId).append("): ")
+                    .append(bottomApp == null ? "none (launcher)" : bottomApp);
+            RootTask top = null;
+            RootTask low = null;
+            if (topApp != null || bottomApp != null) {
+                // Android moves apps by task number: look them up in its task list (AYN's bridge).
                 String list = RateController.taskList();
                 if (list == null) {
                     report(r.append("\nTask list: no answer from AYN's bridge").toString());
                     return;
                 }
                 List<RootTask> tasks = RootTask.parse(list);
-                r.append("\nTask list: ").append(list.length()).append(" characters, ")
-                        .append(tasks.size()).append(" root tasks");
-                for (int i = 0; i < Math.min(6, tasks.size()); i++)
-                    r.append("\n  ").append(tasks.get(i).id).append(" on ")
-                            .append(tasks.get(i).displayId).append(": ").append(tasks.get(i).packages);
-                if (tasks.isEmpty()) {
-                    String start = list.trim();
-                    r.append("\nList starts with: ").append(start.isEmpty() ? "(empty)"
-                            : start.substring(0, Math.min(200, start.length())));
+                r.append("\nTask list: ").append(tasks.size()).append(" root tasks");
+                for (int i = 0; i < Math.min(6, tasks.size()); i++) {
+                    RootTask t = tasks.get(i);
+                    r.append("\n  ").append(t.id).append(" on ").append(t.displayId)
+                            .append(" (").append(t.type).append("): ").append(t.packages);
                 }
-                if (top == null && topApp != null) top = RootTask.find(tasks, Display.DEFAULT_DISPLAY, topApp.pkg);
-                if (low == null && bottomApp != null) low = RootTask.find(tasks, bottomId, bottomApp.pkg);
+                if (tasks.isEmpty()) {
+                    String head = list.trim();
+                    r.append("\nList starts with: ").append(head.isEmpty() ? "(empty)"
+                            : head.substring(0, Math.min(200, head.length())));
+                }
+                top = RootTask.find(tasks, Display.DEFAULT_DISPLAY, topApp);
+                low = RootTask.find(tasks, bottomId, bottomApp);
             }
             r.append("\nTop task: ").append(top == null ? "none" : top.id)
                     .append(", bottom task: ").append(low == null ? "none" : low.id);
             String result = move.run(top, low, bottomId);
             report(r.append("\nResult: ").append(result).toString());
         });
-    }
-
-    private static String describe(Front app) {
-        if (app == null) return "none (launcher)";
-        return app.pkg + (app.taskId > 0 ? " (task " + app.taskId + ")" : " (task unknown)");
     }
 
     /** Returns a short result for the report. */
@@ -394,19 +388,8 @@ final class ScreenMover {
 
     // ------------------------------------------------------------ screens
 
-    /** The app shown in front on a screen: its package and, when Android tells us, its task. */
-    static final class Front {
-        final String pkg;
-        final int taskId;   // -1 = unknown, look it up in the task list
-
-        Front(String pkg, int taskId) {
-            this.pkg = pkg;
-            this.taskId = taskId;
-        }
-    }
-
     /** The front app on a display (not a launcher or system UI), or null. */
-    private Front frontApp(int displayId, Set<String> ignored) {
+    private String frontApp(int displayId, Set<String> ignored) {
         try {
             SparseArray<List<AccessibilityWindowInfo>> all = service.getWindowsOnAllDisplays();
             List<AccessibilityWindowInfo> windows = all.get(displayId);
@@ -417,7 +400,7 @@ final class ScreenMover {
                 if (root == null || root.getPackageName() == null) continue;
                 String pkg = root.getPackageName().toString();
                 if (ignored.contains(pkg)) return null;   // front window is a launcher: nothing to move
-                return new Front(pkg, taskIdOf(window));
+                return pkg;
             }
         } catch (RuntimeException e) {
             Log.w(TAG, "Could not read the screens", e);
@@ -425,26 +408,7 @@ final class ScreenMover {
         return null;
     }
 
-    private static java.lang.reflect.Method taskIdMethod;
-    private static boolean taskIdLookedUp;
-
-    /** The window's task, from Android itself (no task list needed); -1 if unavailable. */
-    private static int taskIdOf(AccessibilityWindowInfo window) {
-        try {
-            if (!taskIdLookedUp) {
-                taskIdLookedUp = true;
-                taskIdMethod = AccessibilityWindowInfo.class.getMethod("getTaskId");
-            }
-            if (taskIdMethod == null) return -1;
-            Object id = taskIdMethod.invoke(window);
-            return id instanceof Integer && (Integer) id > 0 ? (Integer) id : -1;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            taskIdMethod = null;
-            return -1;
-        }
-    }
-
-    /** Launchers (incl. the bottom screen's home) and system UI never move. */
+    /** The default launchers (top and bottom screen) and system UI never move. */
     private Set<String> ignoredPackages() {
         Set<String> result = new HashSet<>();
         result.add("com.android.systemui");
@@ -452,10 +416,12 @@ final class ScreenMover {
         result.add("com.odin.gameassistant");
         result.add("com.google.android.inputmethod.latin");
         PackageManager pm = service.getPackageManager();
+        // Only the default launchers: other apps that can be a launcher (ES-DE…) still move.
         for (String category : new String[] { Intent.CATEGORY_HOME, Intent.CATEGORY_SECONDARY_HOME }) {
             Intent home = new Intent(Intent.ACTION_MAIN).addCategory(category);
-            for (ResolveInfo info : pm.queryIntentActivities(home, PackageManager.MATCH_ALL))
-                if (info.activityInfo != null) result.add(info.activityInfo.packageName);
+            ResolveInfo info = pm.resolveActivity(home, PackageManager.MATCH_DEFAULT_ONLY);
+            if (info != null && info.activityInfo != null && !"android".equals(info.activityInfo.packageName))
+                result.add(info.activityInfo.packageName);   // "android" = no default picked yet
         }
         return result;
     }
@@ -477,13 +443,21 @@ final class ScreenMover {
         private static final Pattern APP =
                 Pattern.compile("(?:taskId=\\d+: |topActivity=ComponentInfo\\{)([A-Za-z0-9_.]+)/");
 
+        private static final Pattern TYPE = Pattern.compile("mActivityType=(\\w+)");
+
         final int id;
         final int displayId;
+        String type = "standard";   // home, recents, assistant… never move
         final List<String> packages = new ArrayList<>();
 
         RootTask(int id, int displayId) {
             this.id = id;
             this.displayId = displayId;
+        }
+
+        /** Only normal apps move; launchers and system screens stay where they are. */
+        boolean movable() {
+            return "standard".equals(type) || "undefined".equals(type);
         }
 
         static List<RootTask> parse(String text) {
@@ -497,6 +471,10 @@ final class ScreenMover {
                     continue;
                 }
                 if (current == null) continue;
+                if (current.packages.isEmpty()) {
+                    Matcher type = TYPE.matcher(line);
+                    if (type.find()) current.type = type.group(1);
+                }
                 Matcher app = APP.matcher(line);
                 while (app.find()) current.packages.add(app.group(1));
             }
@@ -507,7 +485,7 @@ final class ScreenMover {
         static RootTask find(List<RootTask> tasks, int displayId, String pkg) {
             if (pkg == null) return null;
             for (RootTask task : tasks)
-                if (task.displayId == displayId && task.packages.contains(pkg)) return task;
+                if (task.displayId == displayId && task.movable() && task.packages.contains(pkg)) return task;
             return null;
         }
     }
