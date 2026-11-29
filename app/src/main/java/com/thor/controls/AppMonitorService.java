@@ -222,8 +222,14 @@ public final class AppMonitorService extends AccessibilityService {
                 && getPackageName().contentEquals(event.getPackageName())) return;
         int displayId = Build.VERSION.SDK_INT >= 33 ? event.getDisplayId() : -1;
         if (displayId > Display.DEFAULT_DISPLAY) {
-            // An app opened or changed on the bottom screen: it is in use.
+            // An app opened or changed on the bottom screen: it is in use. The top screen may
+            // have changed with it (an app moved between the screens; AYN's bottom panel
+            // reacting to the top app), so look at the top screen once things settle.
             if (sleeper != null) sleeper.onActivity();
+            if (profiles.enabled()) {
+                main.removeCallbacks(checkTopScreen);
+                main.postDelayed(checkTopScreen, WINDOW_SETTLE_MS);
+            }
             return;
         }
         int type = event.getEventType();
