@@ -206,13 +206,21 @@ final class SettingsSheet {
             refresh();
         });
         row("Start button gestures", "Hold Start and let go to swap the screens. Hold Start and "
-                + "press down to move the top app down, or up to move the bottom app up. A quick "
-                + "Start tap still works in games.", toggle, null);
+                + "press the bottom face button (A) to move the top app down, or the top face "
+                + "button (Y) to move the bottom app up. A quick Start tap still works in games.",
+                toggle, null);
         if (on && !isMonitoringEnabled(activity))
             note("Needs App detection, below. After updating, turn App detection off and on once.");
         TextView test = ui.textButton("Test", Ui.ACCENT);
         test.setOnClickListener(v -> buttonTest());
         row("Button test", "Shows how the Thor reports each button you press.", test, null);
+        TextView last = ui.textButton("Show", Ui.ACCENT);
+        last.setOnClickListener(v -> new AlertDialog.Builder(activity)
+                .setTitle("Last gesture")
+                .setMessage(ScreenMover.lastReport())
+                .setPositiveButton("OK", null)
+                .show());
+        row("Last gesture", "What happened, step by step.", last, null);
     }
 
     /**
@@ -220,7 +228,7 @@ final class SettingsSheet {
      * joystick-style input only the app sees (a D-pad reported as a "hat" axis).
      */
     private void buttonTest() {
-        TextView log = ui.text("Press Start, D-pad up and D-pad down…\n", 14, Ui.WHITE, false);
+        TextView log = ui.text("Press Start and the bottom and top face buttons…\n", 14, Ui.WHITE, false);
         log.setPadding(ui.dp(24), ui.dp(12), ui.dp(24), ui.dp(12));
         log.setMinLines(10);
         log.setFocusable(true);

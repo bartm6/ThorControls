@@ -29,9 +29,13 @@ import java.util.regex.Pattern;
  * Start button gestures for moving apps between the Thor's screens:
  *
  *   hold Start (0.5 s) and let go   swap the top and bottom screens' front apps
- *   hold Start + D-pad down         move the top screen's app to the bottom
- *   hold Start + D-pad up           move the bottom screen's app to the top
- *                                   (D-pad counts as soon as Start is down)
+ *   hold Start + bottom face button move the top screen's app to the bottom
+ *   hold Start + top face button    move the bottom screen's app to the top
+ *                                   (counts as soon as Start is down)
+ *
+ * The Thor's D-pad reports as a joystick axis, which an accessibility
+ * service can't see on Android 13, so the face buttons are used instead
+ * (D-pad keys still work on devices that send them as buttons).
  *   quick Start tap                 passed on to the game as a normal press
  *
  * Nothing pops up: if a screen has no app (only its launcher), there is
@@ -43,6 +47,9 @@ final class ScreenMover {
     private static final String TAG = "ThorControls";
     private static final long HOLD_MS = 500L;
     private static final int THOR_BOTTOM_DISPLAY = 4;
+    /** Bottom and top face buttons in the Thor's Xbox-style layout. */
+    static final int MOVE_DOWN_BUTTON = KeyEvent.KEYCODE_BUTTON_A;
+    static final int MOVE_UP_BUTTON = KeyEvent.KEYCODE_BUTTON_Y;
     /** How long to wait for a switched-off bottom screen to come on. */
     private static final long WAKE_TIMEOUT_MS = 3_000L;
 
@@ -63,6 +70,16 @@ final class ScreenMover {
     private final Set<Integer> swallowUp = new HashSet<>();
     /** Our own re-sent Start press passes through untouched until then. */
     private long replayUntil;
+
+    /** What happened during the last gesture, step by step (Settings > Last gesture). */
+    private static volatile String lastReport = "No gesture yet.";
+
+    static String lastReport() { return lastReport; }
+
+    private static void report(String text) {
+        lastReport = text;
+        Log.i(TAG, "Gesture: " + text.replace('\n', ' '));
+    }
 
     /** Settings > Button test: sees every button the service gets; gestures pause meanwhile. */
     interface Spy { void seen(KeyEvent event); }
@@ -116,19 +133,20 @@ final class ScreenMover {
                 long held = SystemClock.uptimeMillis() - startDownAt;
                 if (used) return true;                       // a move already happened
                 if (held < HOLD_MS) replayStart();           // a normal Start press
-                else run(this::swap, true);                   // hold and let go
+                else run(this::swap, true, "Swap (Start held " + held + " ms)");
                 return true;
             }
             return true;
         }
 
-        boolean dpad = code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_DPAD_UP;
-        if (dpad && startHeld) {                          // any D-pad press while Start is held
+        boolean down = code == MOVE_DOWN_BUTTON || code == KeyEvent.KEYCODE_DPAD_DOWN;
+        boolean up = code == MOVE_UP_BUTTON || code == KeyEvent.KEYCODE_DPAD_UP;
+        if ((down || up) && startHeld) {                  // pressed while Start is held
             if (action == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 used = true;
                 swallowUp.add(code);
-                if (code == KeyEvent.KEYCODE_DPAD_DOWN) run(this::moveDown, true);
-                else run(this::moveUp, false);
+                if (down) run(this::moveDown, true, "Move down");
+                else run(this::moveUp, false, "Move up");
             }
             return true;
         }
@@ -147,31 +165,37 @@ final class ScreenMover {
      * that puts an app on the bottom screen first switches that screen on if
      * it is off (top-only mode); a black "asleep" bottom screen is woken too.
      */
-    private void run(Move move, boolean toBottom) {
+    private void run(Move move, boolean toBottom, String what) {
         Display bottom = bottomDisplay();
         if (bottom == null || bottom.getState() != Display.STATE_ON) {
-            if (!toBottom) return;                    // nothing on a switched-off screen to move up
+            if (!toBottom) {
+                report(what + "\nBottom screen is off: nothing to move up.");
+                return;
+            }
             worker.execute(() -> {
-                if (!RateController.turnBottomScreenOn()) return;
+                if (!RateController.turnBottomScreenOn()) {
+                    report(what + "\nCouldn't switch the bottom screen on (bridge).");
+                    return;
+                }
                 long until = SystemClock.uptimeMillis() + WAKE_TIMEOUT_MS;
                 while (SystemClock.uptimeMillis() < until) {
                     Display d = bottomDisplay();
                     if (d != null && d.getState() == Display.STATE_ON) {
                         sleepQuietly(300);            // let the screen settle
-                        main.post(() -> runOnScreens(move));
+                        main.post(() -> runOnScreens(move, what));
                         return;
                     }
                     if (!sleepQuietly(100)) return;
                 }
-                Log.w(TAG, "Bottom screen did not come on; not moving");
+                report(what + "\nThe bottom screen didn't come on within 3 s.");
             });
             return;
         }
-        runOnScreens(move);
+        runOnScreens(move, what);
     }
 
     /** Both screens are on: find the front apps and move. Main thread. */
-    private void runOnScreens(Move move) {
+    private void runOnScreens(Move move, String what) {
         Display bottom = bottomDisplay();
         if (bottom == null || bottom.getState() != Display.STATE_ON) return;
         Set<String> ignored = ignoredPackages();
@@ -179,36 +203,52 @@ final class ScreenMover {
         String bottomPkg = frontApp(bottom.getDisplayId(), ignored);
         int bottomId = bottom.getDisplayId();
         worker.execute(() -> {
+            StringBuilder r = new StringBuilder(what)
+                    .append("\nTop app: ").append(topPkg == null ? "none (launcher)" : topPkg)
+                    .append("\nBottom app (display ").append(bottomId).append("): ")
+                    .append(bottomPkg == null ? "none (launcher)" : bottomPkg);
             String list = RateController.taskList();
-            if (list == null) return;
+            if (list == null) {
+                report(r.append("\nApp list: no answer from AYN's bridge").toString());
+                return;
+            }
             List<RootTask> tasks = RootTask.parse(list);
+            r.append("\nApp list: ").append(list.length()).append(" characters, ")
+                    .append(tasks.size()).append(" root tasks");
+            if (tasks.isEmpty()) {
+                String start = list.trim();
+                r.append("\nList starts with: ").append(start.isEmpty() ? "(empty)"
+                        : start.substring(0, Math.min(160, start.length())));
+            }
             RootTask top = RootTask.find(tasks, Display.DEFAULT_DISPLAY, topPkg);
             RootTask low = RootTask.find(tasks, bottomId, bottomPkg);
-            move.run(top, low, bottomId);
+            r.append("\nTop task: ").append(top == null ? "not found" : top.id)
+                    .append(", bottom task: ").append(low == null ? "not found" : low.id);
+            String result = move.run(top, low, bottomId);
+            report(r.append("\nResult: ").append(result).toString());
         });
     }
 
-    private interface Move { void run(RootTask top, RootTask bottom, int bottomId); }
+    /** Returns a short result for the report. */
+    private interface Move { String run(RootTask top, RootTask bottom, int bottomId); }
 
-    private void swap(RootTask top, RootTask bottom, int bottomId) {
-        if (top == null && bottom == null) return;
+    private String swap(RootTask top, RootTask bottom, int bottomId) {
+        if (top == null && bottom == null) return "nothing to move";
         if (top != null) wakeBottom();
-        if (top != null) RateController.moveTask(top.id, bottomId);
-        if (bottom != null) RateController.moveTask(bottom.id, Display.DEFAULT_DISPLAY);
-        Log.i(TAG, "Screens swapped");
+        boolean down = top == null || RateController.moveTask(top.id, bottomId);
+        boolean up = bottom == null || RateController.moveTask(bottom.id, Display.DEFAULT_DISPLAY);
+        return "swap " + (down && up ? "done" : "failed (down " + down + ", up " + up + ")");
     }
 
-    private void moveDown(RootTask top, RootTask bottom, int bottomId) {
-        if (top == null) return;
+    private String moveDown(RootTask top, RootTask bottom, int bottomId) {
+        if (top == null) return "no top app to move";
         wakeBottom();
-        RateController.moveTask(top.id, bottomId);
-        Log.i(TAG, "Moved top app to the bottom screen");
+        return RateController.moveTask(top.id, bottomId) ? "moved down" : "move failed";
     }
 
-    private void moveUp(RootTask top, RootTask bottom, int bottomId) {
-        if (bottom == null) return;
-        RateController.moveTask(bottom.id, Display.DEFAULT_DISPLAY);
-        Log.i(TAG, "Moved bottom app to the top screen");
+    private String moveUp(RootTask top, RootTask bottom, int bottomId) {
+        if (bottom == null) return "no bottom app to move";
+        return RateController.moveTask(bottom.id, Display.DEFAULT_DISPLAY) ? "moved up" : "move failed";
     }
 
     /** Removes bottom screen sleep's black layer (main thread). */

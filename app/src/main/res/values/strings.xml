@@ -1,4 +1,4 @@
 <resources>
     <string name="app_name">ThorControls</string>
-    <string name="accessibility_description">Detects the app on the Thor\'s top screen to set its refresh rate. Optional: notices touches on the bottom screen for Bottom screen sleep, and reacts to Start + D-pad for Screen gestures; every other button is passed on untouched and nothing is recorded. RetroArch game detection queries its local status interface only while RetroArch is open. No screen content capture, no remote servers.</string>
+    <string name="accessibility_description">Detects the app on the Thor\'s top screen to set its refresh rate. Optional: notices touches on the bottom screen for Bottom screen sleep, and reacts to Start (with A or Y) for Screen gestures; every other button is passed on untouched and nothing is recorded. RetroArch game detection queries its local status interface only while RetroArch is open. No screen content capture, no remote servers.</string>
 </resources>
